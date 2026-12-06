@@ -28,6 +28,53 @@ const InsightsEngine = {
     }
   },
 
+  /* ── AI-2: Optional LLM-assisted NL chart planning ── */
+  async planChartWithLLM(question, source, provider = 'heuristic', apiKey = '') {
+    if (!question || !source || !Array.isArray(source.columns) || !source.columns.length) return null;
+    if (!provider || provider === 'heuristic' || !String(apiKey || '').trim()) return null;
+
+    const schemaSummary = source.columns.map(c => `${c} (${source.types?.[c] || 'string'})`).join(', ');
+    const prompt = [
+      'Convert the user request into a single JSON chart specification. Reply with JSON ONLY (no markdown).',
+      `Allowed chartType: bar, hbar, line, area, pie, donut, scatter, kpi, table`,
+      `Allowed aggFn: sum, avg, count, min, max`,
+      `Columns: ${schemaSummary}`,
+      `Question: ${question}`,
+      'JSON shape: {"chartType":"bar","xField":"<column>","yField":"<column>","aggFn":"sum","title":"<short title>"}'
+    ].join('\n');
+
+    try {
+      let raw = '';
+      if (provider === 'gemini') raw = await this._callGemini(apiKey, prompt);
+      else if (provider === 'openai') raw = await this._callOpenAI(apiKey, prompt);
+      if (!raw) return null;
+      const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+      const allowedTypes = new Set(['bar', 'hbar', 'line', 'area', 'pie', 'donut', 'scatter', 'kpi', 'table']);
+      const allowedAgg = new Set(['sum', 'avg', 'count', 'min', 'max']);
+      const chartType = allowedTypes.has(String(parsed.chartType || '').toLowerCase()) ? String(parsed.chartType).toLowerCase() : 'bar';
+      const xField = source.columns.includes(parsed.xField) ? parsed.xField : source.columns[0];
+      const yField = source.columns.includes(parsed.yField) ? parsed.yField : (source.columns.find(c => source.types?.[c] === 'number') || source.columns[0]);
+      const aggFn = allowedAgg.has(String(parsed.aggFn || '').toLowerCase()) ? String(parsed.aggFn).toLowerCase() : 'sum';
+      return {
+        chartType,
+        metricField: yField,
+        groupField: xField,
+        agg: aggFn === 'avg' ? 'average' : aggFn,
+        title: String(parsed.title || `${yField} by ${xField}`).slice(0, 80),
+        config: {
+          dataSourceId: source.id || '',
+          xField,
+          yField,
+          valueField: yField,
+          aggFn
+        }
+      };
+    } catch (e) {
+      return null;
+    }
+  },
+
   /* ── Built-in statistical analysis ── */
   _builtinAnalysis(src) {
     const { data, columns, types, name } = src;
@@ -147,16 +194,36 @@ const InsightsEngine = {
       }
     }
 
-    /* 7. Data quality */
-    const total   = data.length * columns.length;
-    let missing   = 0;
-    data.forEach(row => columns.forEach(col => { if (row[col] === null || row[col] === undefined || row[col] === '') missing++; }));
-    const comp = total ? (1 - missing / total) * 100 : 100;
+    /* 7. Data quality — per-column profile (MODEL-7) */
+    const total   = data.length;
+    const colProfile = columns.map(col => {
+      let nullCount = 0;
+      const seen = new Set();
+      data.forEach(row => {
+        const v = row[col];
+        if (v === null || v === undefined || v === '') { nullCount++; }
+        else { seen.add(String(v)); }
+      });
+      const nullPct  = total ? (nullCount / total) * 100 : 0;
+      const distinct = seen.size;
+      const type     = types[col];
+      return { col, distinct, nullCount, nullPct, type };
+    });
+
+    // Overall completeness
+    const totalCells   = total * columns.length;
+    let   totalMissing = 0;
+    colProfile.forEach(p => { totalMissing += p.nullCount; });
+    const comp = totalCells ? (1 - totalMissing / totalCells) * 100 : 100;
+    const worstCols = colProfile.filter(p => p.nullPct > 0).sort((a,b) => b.nullPct - a.nullPct);
+
     insights.push({
       cls: comp >= 95 ? 'c-success' : comp >= 80 ? 'c-warning' : '',
       title: '🧹 Data Quality',
-      text: `Completeness: ${comp.toFixed(1)}% (${missing.toLocaleString()} missing cell(s) out of ${total.toLocaleString()}).\n`
-          + (comp >= 95 ? '✅ Excellent data quality.' : comp >= 80 ? '⚠️ Some missing values — check your data pipeline.' : '❗ Significant missing data — cleaning is recommended.'),
+      text: `Overall completeness: ${comp.toFixed(1)}% — ${totalMissing.toLocaleString()} missing cell(s) across ${columns.length} columns × ${total.toLocaleString()} rows.`
+          + (worstCols.length ? `\n⚠️ Columns with nulls: ${worstCols.map(p => `${p.col} (${p.nullPct.toFixed(1)}%)`).join(', ')}.` : '')
+          + (comp >= 95 ? '\n✅ Excellent data quality.' : comp >= 80 ? '\n⚠️ Some missing values — check your data pipeline.' : '\n❗ Significant missing data — cleaning is recommended.'),
+      colProfile,
     });
 
     return { insights, columnStats };
@@ -189,9 +256,13 @@ Format your response as 3 numbered points. Be specific, cite numbers, keep each 
 
   /* ── Gemini API call ── */
   async _callGemini(apiKey, prompt) {
-    const url  = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+    const url  = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
     const body = { contents: [{ parts: [{ text: prompt }] }] };
-    const res  = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const res  = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(body)
+    });
     const json = await res.json();
     if (json.error) throw new Error(json.error.message);
     return json.candidates?.[0]?.content?.parts?.[0]?.text || '(No response)';
@@ -230,11 +301,40 @@ Format your response as 3 numbered points. Be specific, cite numbers, keep each 
     }
 
     insights.forEach(ins => {
-      html += `
-        <div class="insight-card ${ins.cls}">
-          <div class="insight-title">${ins.title}</div>
-          <div class="insight-text">${this._escHtml(ins.text)}</div>
-        </div>`;
+      let cardHtml = `
+        <div class="insight-card ${this._escText(ins.cls || '')}">
+          <div class="insight-title">${this._escText(ins.title)}</div>
+          <div class="insight-text">${this._escHtml(ins.text)}</div>`;
+
+      // Per-column profile table (Data Quality card)
+      if (ins.colProfile && ins.colProfile.length) {
+        const typeLabel = t => t === 'number' ? '<span class="col-type-badge num">123</span>' : t === 'date' ? '<span class="col-type-badge date">DATE</span>' : '<span class="col-type-badge str">ABC</span>';
+        cardHtml += `
+          <div class="dq-table">
+            <div class="dq-row dq-head">
+              <span class="dq-col">Column</span>
+              <span class="dq-type">Type</span>
+              <span class="dq-distinct">Distinct</span>
+              <span class="dq-null">Null %</span>
+              <span class="dq-bar-head">Fill</span>
+            </div>
+            ${ins.colProfile.map(p => {
+              const fillPct  = (100 - p.nullPct).toFixed(0);
+              const barCls   = p.nullPct === 0 ? 'dq-fill-full' : p.nullPct < 10 ? 'dq-fill-warn' : 'dq-fill-bad';
+              const nullTxt  = p.nullPct === 0 ? '<span class="dq-ok">0.0%</span>' : `<span class="dq-bad">${p.nullPct.toFixed(1)}%</span>`;
+              return `<div class="dq-row">
+                <span class="dq-col" title="${this._escText(p.col)}">${this._escText(p.col)}</span>
+                <span class="dq-type">${typeLabel(p.type)}</span>
+                <span class="dq-distinct">${p.distinct.toLocaleString()}</span>
+                <span class="dq-null">${nullTxt}</span>
+                <span class="dq-bar"><span class="dq-bar-fill ${barCls}" style="width:${fillPct}%"></span></span>
+              </div>`;
+            }).join('')}
+          </div>`;
+      }
+
+      cardHtml += `</div>`;
+      html += cardHtml;
     });
 
     // Column stats grid
@@ -245,7 +345,7 @@ Format your response as 3 numbered points. Be specific, cite numbers, keep each 
           <div class="stats-grid">
             ${Object.entries(columnStats).map(([col, s]) => `
               <div class="stat-item">
-                <div class="stat-name">${col}</div>
+                <div class="stat-name">${this._escText(col)}</div>
                 <div class="stat-val">${this._fmtNum(s.mean)}</div>
                 <div class="stat-sub">avg · ${this._fmtNum(s.min)}–${this._fmtNum(s.max)}</div>
               </div>
@@ -276,9 +376,20 @@ Format your response as 3 numbered points. Be specific, cite numbers, keep each 
     if (a >= 1e3) return (v/1e3).toFixed(1)+'K';
     return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2);
   },
-  _escHtml(str) {
-    return String(str)
+  /**
+   * Escape insight/AI text for innerHTML. Escapes the five HTML-significant
+   * characters first (so no later step can re-introduce markup), then converts
+   * newlines to <br> for readability.
+   */
+  _escText(str) {
+    return String(str ?? '')
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-      .replace(/\n/g,'<br>');
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  },
+
+  _escHtml(str) {
+    return this._escText(str).replace(/\n/g,'<br>');
   },
 };
+
+if (typeof module !== 'undefined') module.exports = InsightsEngine;

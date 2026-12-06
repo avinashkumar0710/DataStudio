@@ -4,22 +4,44 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DataStudio — Interactive Analytics Dashboard</title>
-  <meta name="description" content="Free browser-based data analytics dashboard. Upload CSV/JSON, connect APIs, build interactive charts and multi-page reports — like Power BI, in your browser.">
+  <meta name="description" content="Free browser-based data analytics dashboard. Upload CSV/JSON/Excel/Parquet, connect APIs, build interactive charts and multi-page reports — like Power BI, in your browser.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js" integrity="sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs" crossorigin="anonymous"></script>
+  <!-- CONN-1: Excel (.xlsx) connector -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+  <!-- CONN-1: Parquet connector (ESM, loaded on demand) -->
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/hyparquet@1.14.0/+esm" crossorigin="anonymous">
+  <!-- CONN-2: SQLite WASM via sql.js -->
+  <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js" integrity="sha384-8D3Rsfo535FqoC1pHCCQMrNf75UgzyoG/HQm9zOzITRrz3QKzecc2E7JXKGCXoWu" crossorigin="anonymous"></script>
+  <!-- SHARE-4: PPTX export via PptxGenJS -->
+  <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js" integrity="sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ" crossorigin="anonymous"></script>
+  <!-- VIZ-2: real geo maps via Leaflet (CSS + JS) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="styles/main.css">
   <link rel="stylesheet" href="styles/sidebar.css">
   <link rel="stylesheet" href="styles/viz-panel.css">
   <link rel="stylesheet" href="styles/canvas.css">
   <link rel="stylesheet" href="styles/modals.css">
+  <!-- PWA & Desktop App File Handler Settings -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#6c63ff">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
 
   <!-- ===== HEADER ===== -->
   <header class="app-header" id="app-header">
     <div class="header-left">
+      <button class="header-btn icon-only" id="toggle-sidebar-btn" title="Toggle Data Panel (Hide/Show)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <rect x="3" y="3" width="14" height="14" rx="2"/>
+          <line x1="8" y1="3" x2="8" y2="17"/>
+        </svg>
+      </button>
       <div class="logo">
         <div class="logo-icon">
           <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -39,37 +61,64 @@
           <line x1="10" y1="4" x2="10" y2="16"/><line x1="4" y1="10" x2="16" y2="10"/>
         </svg>
       </button>
+      <div class="bookmark-bar" id="bookmark-bar"></div>
     </div>
 
     <div class="header-right">
-      <button class="header-btn" id="add-datasource-btn" title="Add Data Source" id="btn-add-datasource">
+      <button class="header-btn" id="add-datasource-btn" title="Add Data Source">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <ellipse cx="10" cy="5" rx="7" ry="2.5"/><path d="M3 5v4c0 1.38 3.13 2.5 7 2.5S17 10.38 17 9V5"/>
           <path d="M3 9v4c0 1.38 3.13 2.5 7 2.5S17 14.38 17 13V9"/>
           <line x1="14" y1="16.5" x2="20" y2="16.5"/><line x1="17" y1="13.5" x2="17" y2="19.5"/>
         </svg>
-        Data
+        <span class="btn-label">Data</span>
+      </button>
+      <button class="header-btn" id="connections-btn" title="Manage Connections">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="10" cy="10" r="7"/><line x1="10" y1="3" x2="10" y2="17"/><line x1="3" y1="10" x2="17" y2="10"/>
+        </svg>
+        <span class="btn-label">Connections</span>
+      </button>
+      <button class="header-btn" id="refresh-btn" title="Refresh Data">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M17 4v4h-4M3 16v-4h4M16.5 10A6.5 6.5 0 0 0 5.4 6L3 8M3.5 10A6.5 6.5 0 0 0 14.6 14l2.4-2"/>
+        </svg>
+        <span class="btn-label">Refresh</span>
+      </button>
+      <button class="header-btn" id="model-btn" title="Data Model & Measures">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="5" cy="6" r="2.5"/><circle cx="15" cy="6" r="2.5"/><circle cx="10" cy="15" r="2.5"/>
+          <path d="M5 8.5v2a2 2 0 0 0 2 2h1.5M15 8.5v2a2 2 0 0 1-2 2h-1.5"/>
+        </svg>
+        <span class="btn-label">Model</span>
       </button>
       <button class="header-btn accent-btn" id="add-widget-btn" title="Add Widget">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <rect x="2" y="2" width="6" height="6" rx="1.5"/><rect x="12" y="2" width="6" height="6" rx="1.5"/>
           <rect x="12" y="12" width="6" height="6" rx="1.5"/><rect x="2" y="12" width="6" height="6" rx="1.5"/>
         </svg>
-        Add Widget
+        <span class="btn-label">Add Widget</span>
+      </button>
+      <button class="header-btn" id="auto-arrange-btn" title="Auto Arrange Widgets">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/>
+          <rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/>
+        </svg>
+        <span class="btn-label">Auto Arrange</span>
       </button>
       <div class="header-separator"></div>
       <button class="header-btn" id="insights-btn" title="AI Insights">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
         </svg>
-        AI Insights
+        <span class="btn-label">AI Insights</span>
       </button>
       <button class="header-btn" id="chat-btn" title="Chat with Data">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <path d="M3 6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/>
           <path d="M8 9h4M8 13h3"/>
         </svg>
-        Chat
+        <span class="btn-label">Chat</span>
       </button>
       <button class="header-btn" id="share-btn" title="Share Dashboard">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -79,14 +128,33 @@
           <line x1="7.2" y1="9" x2="12.8" y2="6"/>
           <line x1="7.2" y1="11" x2="12.8" y2="14"/>
         </svg>
-        Share
+        <span class="btn-label">Share</span>
       </button>
-      <button class="header-btn" id="export-btn" title="Export">
+      <!-- File / Save / Export / Publish Dropdown -->
+      <div class="header-dropdown-wrap" id="file-menu-wrap" style="position:relative;">
+        <button class="header-btn accent-btn" id="file-menu-btn" title="File, Save, Import, Export & Publish Menu">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M14 2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6l-4-4z"/>
+            <polyline points="14 2 14 8 8 8"/>
+          </svg>
+          <span class="btn-label">File / Save ▾</span>
+        </button>
+        <div class="header-dropdown-menu" id="file-menu-dropdown" style="display:none;">
+          <button class="ctx-btn" id="publish-btn">🚀 Publish Dashboard</button>
+          <button class="ctx-btn" id="save-dashboard-btn">💾 Save Report (.dsbi)</button>
+          <button class="ctx-btn" id="load-dashboard-btn">📥 Import Report (.dsbi)</button>
+          <div class="ctx-divider"></div>
+          <button class="ctx-btn" id="export-btn">📄 Export (PDF / PNG / CSV / Excel / PPTX)</button>
+          <div class="ctx-divider"></div>
+          <button class="ctx-btn" id="workspace-collab-btn">🏢 Workspaces, Collab &amp; Audit</button>
+          <button class="ctx-btn" id="mobile-layout-btn">📱 Toggle Mobile Layout Builder</button>
+        </div>
+      </div>
+      <button class="header-btn" id="bookmark-btn" title="Bookmarks & Presentation">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <path d="M17 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="6 8 10 12 14 8"/><line x1="10" y1="12" x2="10" y2="2"/>
+          <path d="M5 3h10a1 1 0 0 1 1 1v14l-6-3.5L4 18V4a1 1 0 0 1 1-1z"/>
         </svg>
-        Export
+        <span class="btn-label">Bookmarks</span>
       </button>
       <div class="header-separator"></div>
       <button class="header-btn icon-only" id="theme-btn" title="Toggle Theme">
@@ -101,26 +169,26 @@
           <path d="M17.5 12.5A7.5 7.5 0 1 1 7.5 2.5a5.5 5.5 0 0 0 10 10z"/>
         </svg>
       </button>
-      <button class="header-btn icon-only" id="save-dashboard-btn" title="Export Dashboard">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <path d="M14 2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6l-4-4z"/>
-          <polyline points="14 2 14 8 8 8"/>
-          <path d="M8 17v-6h4v6M6 17h8"/>
-        </svg>
-      </button>
-      <button class="header-btn icon-only" id="load-dashboard-btn" title="Import Dashboard">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <path d="M17 13v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="7 9 10 12 13 9"/>
-          <line x1="10" y1="12" x2="10" y2="2"/>
-        </svg>
-      </button>
       <button class="header-btn icon-only" id="settings-btn" title="Settings">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <circle cx="10" cy="10" r="2.5"/>
           <path d="M16.17 10a6.17 6.17 0 0 0-.06-.85l1.86-1.45-1.86-3.22-2.17.87a6.13 6.13 0 0 0-1.48-.85L12.1 3H7.9l-.36 2.5a6.13 6.13 0 0 0-1.48.85l-2.17-.87L2.03 8.7l1.86 1.45A6.17 6.17 0 0 0 3.83 11l-1.86 1.45 1.86 3.22 2.17-.87c.46.33.96.61 1.48.85L7.9 17h4.2l.36-2.5c.52-.24 1.02-.52 1.48-.85l2.17.87 1.86-3.22L16.17 10z"/>
         </svg>
       </button>
+      <button class="header-btn accent-btn" id="pwa-install-btn" style="display:none" title="Install DataStudio Desktop App">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M10 3v10M6 9l4 4 4-4M4 17h12"/>
+        </svg>
+        <span class="btn-label">Install App</span>
+      </button>
+      <button class="header-btn" id="auth-btn" title="Sign in with Google">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="10" cy="7" r="4"/>
+          <path d="M3 18c0-3.5 3.1-6 7-6s7 2.5 7 6"/>
+        </svg>
+        <span class="btn-label">Sign In</span>
+      </button>
+      <div class="user-profile-wrap" id="user-profile-wrap" style="display:none"></div>
     </div>
   </header>
 
@@ -155,6 +223,25 @@
         <div id="filter-list"><div class="sidebar-empty">No active filters</div></div>
         <button class="add-filter-btn" id="add-filter-btn">+ Add Filter</button>
       </div>
+
+      <div class="sidebar-section">
+        <div class="section-header collapsible" id="model-header" data-target="model-list" title="Collapse / expand">
+          <span>Data Model</span>
+          <span class="section-header-right">
+            <span class="section-badge" id="model-count">0</span>
+            <span class="collapse-caret">▾</span>
+          </span>
+        </div>
+        <div id="model-list">
+          <div class="model-subhead">Relationships</div>
+          <div id="relationship-list"><div class="sidebar-empty">No relationships</div></div>
+          <div class="model-subhead">Measures</div>
+          <div id="measure-list"><div class="sidebar-empty">No measures</div></div>
+          <div class="model-subhead">Hierarchies</div>
+          <div id="hierarchy-list"><div class="sidebar-empty">No hierarchies</div></div>
+          <button class="add-filter-btn" id="open-model-btn">⚙ Manage Model</button>
+        </div>
+      </div>
     </aside>
 
     <!-- Visualizations Panel (middle) -->
@@ -182,7 +269,7 @@
             </svg>
           </div>
           <h3>Start Building Your Dashboard</h3>
-          <p>Upload a CSV/JSON file or connect a REST API, then add visualizations to your canvas.</p>
+          <p>Upload a CSV/JSON/Excel/Parquet file or connect a REST API, then add visualizations to your canvas.</p>
           <div class="empty-cta">
             <button class="btn-primary" id="empty-upload-btn">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:16px;height:16px"><path d="M9 1v10M5 5l4-4 4 4"/><path d="M2 13v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
@@ -211,6 +298,8 @@
           <button class="src-tab active" data-tab="file">📁 File Upload</button>
           <button class="src-tab" data-tab="api">🌐 REST API</button>
           <button class="src-tab" data-tab="sample">🎲 Sample Data</button>
+          <button class="src-tab" data-tab="db">🗄 Database (SQLite)</button>
+          <button class="src-tab" data-tab="stream">⚡ Streaming</button>
         </div>
 
         <!-- File Tab -->
@@ -224,9 +313,9 @@
               </svg>
             </div>
             <p class="drop-title">Drop your file here</p>
-            <p class="drop-sub">Supports <strong>.CSV</strong> and <strong>.JSON</strong> files</p>
+            <p class="drop-sub">Supports <strong>.CSV</strong>, <strong>.JSON</strong>, <strong>.XLSX</strong> and <strong>.PARQUET</strong> files</p>
             <label class="btn-secondary browse-btn" for="file-input">Browse Files</label>
-            <input type="file" id="file-input" accept=".csv,.json,.CSV,.JSON" hidden>
+            <input type="file" id="file-input" accept=".csv,.json,.xlsx,.xls,.parquet,.CSV,.JSON,.XLSX,.XLS,.PARQUET" hidden>
           </div>
           <div class="file-preview" id="file-preview" style="display:none">
             <div class="preview-info" id="preview-info"></div>
@@ -245,13 +334,54 @@
             <input type="url" id="api-url" class="form-input" placeholder="https://api.example.com/data">
           </div>
           <div class="form-group">
+            <label>HTTP Method</label>
+            <select id="api-method" class="form-input">
+              <option value="GET">GET</option>
+              <option value="POST">POST</option>
+            </select>
+          </div>
+          <div class="form-group">
             <label>JSON Data Path <span class="label-opt">(optional)</span></label>
             <input type="text" id="api-path" class="form-input" placeholder="e.g. data.results  or  items">
             <small>Dot-path to the array in the JSON response. Leave blank if the root is an array.</small>
           </div>
           <div class="form-group">
             <label>Authorization Header <span class="label-opt">(optional)</span></label>
-            <input type="text" id="api-auth" class="form-input" placeholder="Bearer your-token">
+            <input type="text" id="api-auth" class="form-input" placeholder="Bearer your-token or ApiKey:X-API-Key:your-key">
+          </div>
+          <details id="api-oauth-panel" style="margin-bottom:12px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;">
+            <summary style="cursor:pointer;color:var(--accent);font-size:0.82rem;font-weight:600;">🔑 OAuth2 Token Exchange (/api/oauth/token)</summary>
+            <div class="model-form-row" style="margin-top:8px;">
+              <input type="url" id="oauth-token-url" class="form-input" placeholder="Token URL (https://.../oauth/token)">
+              <select id="oauth-grant-type" class="form-input" style="max-width:165px;">
+                <option value="authorization_code">authorization_code</option>
+                <option value="client_credentials">client_credentials</option>
+                <option value="refresh_token">refresh_token</option>
+              </select>
+            </div>
+            <div class="model-form-row">
+              <input type="text" id="oauth-client-id" class="form-input" placeholder="Client ID">
+              <input type="password" id="oauth-client-secret" class="form-input" placeholder="Client Secret">
+            </div>
+            <div class="model-form-row">
+              <input type="text" id="oauth-code" class="form-input" placeholder="Auth Code or Refresh Token">
+              <input type="url" id="oauth-redirect-uri" class="form-input" placeholder="Redirect URI (if auth_code)">
+              <input type="text" id="oauth-scope" class="form-input" placeholder="Scope (optional)">
+            </div>
+            <div class="model-form-row" style="margin-bottom:4px;">
+              <button type="button" class="btn-secondary" id="oauth-fetch-btn">Exchange Token</button>
+              <span id="oauth-status" class="model-hint" style="margin-bottom:0;flex:1;">Fetches access_token server-side and fills Authorization Header.</span>
+            </div>
+          </details>
+          <div class="form-group">
+            <label class="checkbox-row">
+              <input type="checkbox" id="api-graphql">
+              <span>Send as GraphQL query</span>
+            </label>
+          </div>
+          <div class="form-group" id="api-body-group">
+            <label>Request Body <span class="label-opt">(optional)</span></label>
+            <textarea id="api-body" class="form-input" rows="4" placeholder="For POST or GraphQL requests: {\"query\": \"query { sales { total } }\"} or a raw JSON body"></textarea>
           </div>
           <div id="api-preview-section" style="display:none">
             <div class="preview-info" id="api-preview-info"></div>
@@ -285,6 +415,100 @@
               <p>Monthly prices for 7 major tech stocks with volume & market cap — 84 rows</p>
               <button class="btn-primary" data-sample="stocks">Load Dataset</button>
             </div>
+          </div>
+        </div>
+
+        <!-- Database (SQLite & Remote SQL Proxy) Tab -->
+        <div class="src-tab-content" id="tab-db">
+          <div class="model-form-row">
+            <button type="button" class="btn-secondary" id="db-mode-local-btn">📁 Local SQLite File</button>
+            <button type="button" class="btn-secondary" id="db-mode-remote-btn">🗄️ Remote SQL Proxy (Postgres / MySQL / SQL Server)</button>
+          </div>
+          <div id="db-local-panel">
+            <div class="form-group">
+              <label>SQLite Database File</label>
+              <input type="file" id="db-file-input" class="form-input" accept=".sqlite,.db,.sqlite3" style="display:block;margin-bottom:8px;">
+              <small>Supports .sqlite, .db, .sqlite3 files</small>
+            </div>
+            <div class="form-group" style="display:none" id="db-sql-paste-group">
+              <label>Or Paste SQL Dump</label>
+              <textarea id="db-sql-input" class="form-input" rows="6" placeholder="Paste SQL dump here..."></textarea>
+            </div>
+            <div id="db-status" class="db-status" style="display:none"></div>
+
+            <div class="form-group" id="db-tables-group" style="display:none">
+              <label>Tables</label>
+              <select id="db-tables-select" class="form-input">
+                <option value="">— Select a table —</option>
+              </select>
+            </div>
+
+            <div class="form-group" id="db-query-group" style="display:none">
+              <label>SQL Query</label>
+              <textarea id="db-query-input" class="form-input" rows="6" placeholder="SELECT * FROM table_name LIMIT 5000;"></textarea>
+              <small>Default loads first 5000 rows. Modify query as needed.</small>
+            </div>
+
+            <div class="modal-actions" id="db-actions" style="display:none">
+              <button class="btn-secondary" id="db-cancel-btn">Cancel</button>
+              <button class="btn-primary" id="db-load-btn">Load as Dataset</button>
+            </div>
+          </div>
+          <div id="db-remote-panel" style="display:none">
+            <div class="model-form-row">
+              <select id="db-dialect" class="form-input" style="max-width:180px;">
+                <option value="postgres">PostgreSQL (pg)</option>
+                <option value="mysql">MySQL (mysql2)</option>
+                <option value="mssql">SQL Server (mssql)</option>
+                <option value="sqlite">Server SQLite (node:sqlite)</option>
+              </select>
+              <input type="text" id="db-conn-string" class="form-input" placeholder="Connection string or server file path (e.g. :memory:)">
+            </div>
+            <div class="form-group">
+              <label>Read-Only SQL Query</label>
+              <textarea id="db-remote-sql" class="form-input" rows="4" placeholder="SELECT * FROM sales LIMIT 500;">SELECT 1 AS status</textarea>
+              <small>Executed server-side via /api/db/query (SELECT / WITH / EXPLAIN only; max 5,000 rows).</small>
+            </div>
+            <div id="db-remote-status" class="model-hint"></div>
+            <div class="modal-actions">
+              <button type="button" class="btn-primary" id="db-remote-run-btn">Run Query &amp; Import</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Streaming Tab -->
+        <div class="src-tab-content" id="tab-stream">
+          <div class="form-group">
+            <label>Stream URL</label>
+            <input type="url" id="stream-url" class="form-input" placeholder="ws://example.com/stream or https://example.com/events">
+          </div>
+          <div class="form-group">
+            <label>Stream Type</label>
+            <select id="stream-type" class="form-input">
+              <option value="websocket">WebSocket</option>
+              <option value="sse">Server-Sent Events (SSE)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Authorization Header <span class="label-opt">(optional)</span></label>
+            <input type="text" id="stream-auth" class="form-input" placeholder="Bearer token or API key">
+          </div>
+          <div class="form-group">
+            <label>Data Path (JSON path to array, optional)</label>
+            <input type="text" id="stream-path" class="form-input" placeholder="e.g. data.results or leave empty for root array">
+          </div>
+          <div class="form-group">
+            <label>Buffer Size</label>
+            <input type="number" id="stream-buffer-size" class="form-input" value="1000" min="10" max="10000">
+            <small>Maximum number of data points to keep in memory</small>
+          </div>
+          <div id="stream-preview-section" style="display:none">
+            <div class="preview-info" id="stream-preview-info"></div>
+            <div class="preview-scroll"><table class="preview-table" id="stream-preview-table"></table></div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn-secondary" id="test-stream-btn">Test Connection</button>
+            <button class="btn-primary" id="confirm-stream-btn" disabled>Connect to Stream</button>
           </div>
         </div>
       </div>
@@ -401,6 +625,20 @@
               <small>Download the active dataset</small>
             </div>
           </button>
+          <button class="export-item" id="export-xlsx-btn">
+            <span class="export-ico">📗</span>
+            <div>
+              <strong>Export Data as Excel (.xlsx)</strong>
+              <small>Download the active dataset as a workbook</small>
+            </div>
+          </button>
+          <button class="export-item" id="export-pptx-btn">
+            <span class="export-ico">📙</span>
+            <div>
+              <strong>Export Dashboard as PowerPoint (.pptx)</strong>
+              <small>One slide per page with widget data tables</small>
+            </div>
+          </button>
         </div>
       </div>
     </div>
@@ -439,6 +677,60 @@
     </div>
   </div>
 
+  <!-- Publish Dashboard -->
+  <div class="modal-overlay" id="publish-modal">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h2>🚀 Publish Dashboard</h2>
+        <button class="modal-close" data-close="publish-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-bottom:12px; color:var(--text-2); font-size:0.88rem; line-height:1.5;">
+          Publishing packages your pages, visual widget layouts, datasets, and report settings into a standalone interactive web link. Viewers can interact and cross-filter with zero setup.
+        </p>
+        
+        <div id="publish-lock-banner" class="model-hint" style="margin-bottom:14px; padding:10px 14px; border-radius:var(--radius-sm);"></div>
+
+        <div class="model-form-row">
+          <div class="form-group" style="flex:1;margin-bottom:0;">
+            <label>Sensitivity Classification</label>
+            <select id="publish-sensitivity" class="form-input">
+              <option value="public">Public</option>
+              <option value="internal" selected>Internal</option>
+              <option value="confidential">Confidential (Editor+)</option>
+              <option value="restricted">Restricted (Owner only)</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex:1;margin-bottom:0;">
+            <label>Report Passcode <span class="label-opt">(optional)</span></label>
+            <input type="password" id="publish-password" class="form-input" placeholder="Require token on server">
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:12px;">
+          <label style="font-weight:600; color:var(--text-1);">Interactive Published URL</label>
+          <div class="share-link-container">
+            <input type="text" id="publish-link-input" class="form-input" readonly placeholder="Click Publish to generate URL...">
+            <button class="btn-primary" id="copy-publish-link-btn" title="Copy URL">📋 Copy URL</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label style="font-weight:600; color:var(--text-1);">Embed SDK Snippet (DataStudioEmbed)</label>
+          <textarea id="publish-embed-snippet" class="form-input" rows="3" readonly placeholder="Publish on server to generate Embed SDK snippet..." style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.75rem;"></textarea>
+          <button type="button" class="btn-secondary" id="copy-embed-snippet-btn" style="margin-top:6px;">📋 Copy Embed SDK Snippet</button>
+        </div>
+
+        <div id="publish-status" class="share-status" style="margin-top:10px;"></div>
+
+        <div class="modal-actions" style="margin-top:16px;">
+          <button class="btn-secondary" data-close="publish-modal">Close</button>
+          <button class="btn-primary" id="confirm-publish-btn">🚀 Publish Dashboard</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Data Table View (Excel-like) -->
   <div class="modal-overlay slide-right" id="data-modal">
     <div class="modal modal-lg">
@@ -469,7 +761,7 @@
       </div>
       <div class="modal-body">
         <p style="margin-bottom:12px;">Select a previously exported dashboard JSON file.</p>
-        <input type="file" id="load-dashboard-input" accept=".json" style="display:none;">
+        <input type="file" id="load-dashboard-input" accept=".dsbi,.json" style="display:none;">
         <button class="btn-secondary" onclick="document.getElementById('load-dashboard-input').click()" style="width:100%;margin-bottom:10px;">Choose File</button>
         <div id="load-dashboard-status" style="font-size:0.85em; color:var(--text-3);"></div>
         <div class="modal-actions">
@@ -499,7 +791,7 @@
         <div class="form-group" id="ai-key-group" style="display:none">
           <label>API Key</label>
           <input type="password" class="form-input" id="ai-api-key-input" placeholder="Paste your API key…">
-          <small>Stored only in your browser's localStorage — never sent to our servers.</small>
+          <small>Stored encrypted in your Secrets Vault when unlocked (otherwise in session memory only) — never included in share links or sent to our servers.</small>
         </div>
         <div class="settings-divider"></div>
         <div class="form-group">
@@ -510,6 +802,21 @@
             <option value="large">Large (8×6)</option>
             <option value="full">Full Width (12×5)</option>
           </select>
+        </div>
+        <div class="settings-divider"></div>
+        <div class="form-group">
+          <label>Security & Report Protection</label>
+          <div id="lock-status-badge" style="margin-bottom:8px; font-size:0.84rem; font-weight:600;"></div>
+          <button class="btn-secondary" id="open-vault-btn" style="width:100%">🔐 Manage Secrets Vault</button>
+          <button class="btn-secondary" id="lock-report-btn" style="width:100%;margin-top:8px">🔒 Lock Report (passphrase)</button>
+          <small>Secrets are encrypted at rest. Report lock is client-side obfuscation (not real auth without a backend).</small>
+        </div>
+        <div class="settings-divider"></div>
+        <div class="form-group">
+          <label>Account & Session</label>
+          <div id="settings-auth-status" style="margin-bottom:8px; font-size:0.84rem; color:var(--text-2);">Not signed in</div>
+          <button class="btn-secondary" id="settings-auth-btn" style="width:100%">🔑 Sign In / Account</button>
+          <button class="btn-danger" id="settings-signout-btn" style="width:100%; margin-top:6px; display:none;">🚪 Sign Out</button>
         </div>
         <div class="modal-actions">
           <button class="btn-primary" id="save-settings-btn">Save Settings</button>
@@ -554,8 +861,422 @@
     </div>
   </div>
 
+  <!-- Data Model Manager -->
+  <div class="modal-overlay" id="model-modal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>Data Model & Measures</h2>
+        <button class="modal-close" data-close="model-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="model-tabs">
+          <button class="model-tab active" data-mtab="relationships">Relationships</button>
+          <button class="model-tab" data-mtab="measures">Measures</button>
+          <button class="model-tab" data-mtab="hierarchies">Hierarchies</button>
+          <button class="model-tab" data-mtab="transforms">Transforms</button>
+          <button class="model-tab" data-mtab="time">Time Intel</button>
+          <button class="model-tab" data-mtab="rls">🛡️ RLS Roles</button>
+        </div>
+
+        <!-- Relationships -->
+        <div class="model-tab-content active" id="mtab-relationships">
+          <div class="model-form-row">
+            <select class="form-input" id="rel-from-table"></select>
+            <select class="form-input" id="rel-from-col"></select>
+            <span class="model-arrow">→</span>
+            <select class="form-input" id="rel-to-table"></select>
+            <select class="form-input" id="rel-to-col"></select>
+            <button class="btn-primary" id="rel-add-btn">+ Add</button>
+          </div>
+          <div id="rel-list" class="model-items"></div>
+        </div>
+
+        <!-- Measures -->
+        <div class="model-tab-content" id="mtab-measures">
+          <div class="model-form-row">
+            <input class="form-input" id="meas-name" placeholder="Measure name (e.g. Total Revenue)">
+            <select class="form-input" id="meas-table"></select>
+            <input class="form-input" id="meas-expr" placeholder="SUM(Revenue) / COUNTROWS()" style="flex:2">
+            <select class="form-input" id="meas-format">
+              <option value="number">Number</option>
+              <option value="currency">Currency</option>
+              <option value="percent">Percent</option>
+            </select>
+            <button class="btn-primary" id="meas-add-btn">+ Add</button>
+          </div>
+          <div class="model-hint">DAX-like: SUM, AVG, MIN, MAX, COUNT, COUNTROWS, DISTINCTCOUNT, DIVIDE(a,b), IF, AND, OR, NOT, + - * / ^</div>
+          <div id="meas-list" class="model-items"></div>
+        </div>
+
+        <!-- Hierarchies -->
+        <div class="model-tab-content" id="mtab-hierarchies">
+          <div class="model-form-row">
+            <input class="form-input" id="hier-name" placeholder="Hierarchy name (e.g. Date)">
+            <select class="form-input" id="hier-table"></select>
+            <select class="form-input" id="hier-col"></select>
+            <button class="btn-primary" id="hier-add-level-btn">+ Level</button>
+            <button class="btn-primary" id="hier-add-btn">+ Create</button>
+          </div>
+          <div id="hier-levels" class="model-items"></div>
+          <div id="hier-list" class="model-items"></div>
+        </div>
+
+        <!-- Transforms (MODEL-3) -->
+        <div class="model-tab-content" id="mtab-transforms">
+          <div class="model-form-row">
+            <select class="form-input" id="tf-base-source"></select>
+            <select class="form-input" id="tf-op">
+              <option value="merge">Merge (join)</option>
+              <option value="append">Append (union)</option>
+              <option value="pivot">Pivot</option>
+              <option value="unpivot">Unpivot</option>
+              <option value="splitColumn">Split Column</option>
+              <option value="fill">Fill</option>
+              <option value="replace">Replace</option>
+              <option value="dedupe">Remove Duplicates</option>
+              <option value="customColumn">Custom Column</option>
+            </select>
+            <button class="btn-primary" id="tf-add-step-btn">+ Add Step</button>
+          </div>
+          <div id="tf-step-params" class="tf-step-params"></div>
+          <div class="modal-actions">
+            <button class="btn-secondary" id="tf-preview-btn">Preview</button>
+            <button class="btn-primary" id="tf-create-btn">Create Dataset</button>
+          </div>
+          <div id="tf-preview" class="tf-preview"></div>
+        </div>
+
+        <!-- Time Intelligence (MODEL-5) -->
+        <div class="model-tab-content" id="mtab-time">
+          <div class="model-form-row">
+            <select class="form-input" id="ti-source"></select>
+            <select class="form-input" id="ti-datecol"></select>
+            <button class="btn-primary" id="ti-gen-btn">Generate Date Table</button>
+          </div>
+          <div class="model-hint">Creates a DimDate table (Year/Quarter/Month/DayOfWeek/FiscalYear) you can relate to your data for time intel.</div>
+          <div class="model-form-row">
+            <select class="form-input" id="ti-measure"></select>
+            <select class="form-input" id="ti-template">
+              <option value="YTD">YTD</option>
+              <option value="QTD">QTD</option>
+              <option value="MTD">MTD</option>
+              <option value="YoY">YoY %</option>
+              <option value="MoM">MoM %</option>
+            </select>
+            <button class="btn-primary" id="ti-add-meas-btn">+ Add Measure</button>
+          </div>
+          <div id="ti-status" class="model-hint"></div>
+        </div>
+
+        <!-- Row-Level Security Roles -->
+        <div class="model-tab-content" id="mtab-rls">
+          <div class="model-form-row">
+            <label for="rls-active-role" style="font-size:0.82rem;color:var(--text-2);white-space:nowrap;">Active Role:</label>
+            <select class="form-input" id="rls-active-role">
+              <option value="">None (Full Access)</option>
+            </select>
+          </div>
+          <div class="model-form-row">
+            <input class="form-input" id="rls-role-name" placeholder="Role name (e.g. West Region)">
+            <select class="form-input" id="rls-source"><option value="">All sources</option></select>
+            <select class="form-input" id="rls-field"></select>
+            <select class="form-input" id="rls-op">
+              <option value="equals">equals</option>
+              <option value="not_equals">not_equals</option>
+              <option value="contains">contains</option>
+              <option value="gt">&gt; (gt)</option>
+              <option value="gte">&gt;= (gte)</option>
+              <option value="lt">&lt; (lt)</option>
+              <option value="lte">&lt;= (lte)</option>
+            </select>
+            <input class="form-input" id="rls-value" placeholder="Value (e.g. West)">
+            <button class="btn-primary" id="rls-add-btn">+ Create Role</button>
+          </div>
+          <div class="model-hint">Client-side RLS filters dashboard views in this browser. Sync datasets and rules to the server below for server-enforced queries.</div>
+          <div class="model-form-row">
+            <button type="button" class="btn-secondary" id="rls-upload-dataset-btn">☁️ Sync Active Dataset</button>
+            <button type="button" class="btn-secondary" id="rls-sync-server-btn">🛡️ Sync Role to Server RLS</button>
+            <button type="button" class="btn-secondary" id="rls-test-server-btn">🔍 Query via Server RLS</button>
+          </div>
+          <div id="rls-server-status" class="model-hint" style="display:none"></div>
+          <div id="rls-list" class="model-items"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Secrets Vault Modal (SEC-6) -->
+  <div class="modal-overlay" id="vault-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>🔐 Secrets Vault</h2>
+        <button class="modal-close" data-close="vault-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="sample-intro">Store API keys and credentials encrypted at rest (AES-GCM + PBKDF2). Set a passphrase to unlock the vault.</p>
+        <div class="model-form-row">
+          <input class="form-input" id="vault-pass" type="password" placeholder="Vault passphrase">
+          <button class="btn-primary" id="vault-unlock-btn">Unlock</button>
+        </div>
+        <div id="vault-panel" style="display:none">
+          <div class="model-form-row">
+            <input class="form-input" id="vault-key" placeholder="Secret name (e.g. gemini_key)">
+            <input class="form-input" id="vault-value" placeholder="Secret value">
+            <button class="btn-primary" id="vault-set-btn">Save</button>
+          </div>
+          <div id="vault-list" class="model-items"></div>
+        </div>
+        <div id="vault-status" class="model-hint"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connections Modal (CONN-1 / CONN-2) -->
+  <div class="modal-overlay" id="connections-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>🔌 Connections</h2>
+        <button class="modal-close" data-close="connections-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="sample-intro">Manage your external database connections and REST API endpoints. Secrets are encrypted and saved securely in your vault.</p>
+        <div class="model-form-row">
+          <input class="form-input" id="conn-name" placeholder="Connection name (e.g. Sales API)">
+          <select class="form-input" id="conn-type">
+            <option value="api">REST API (JSON)</option>
+            <option value="db">SQLite Database</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-top: 8px;">
+          <label>Endpoint / File Path</label>
+          <input class="form-input" id="conn-endpoint" placeholder="https://api.example.com/data or /path/to/file.sqlite">
+        </div>
+        <div class="form-group" style="margin-top: 8px;">
+          <label>Auth Header (optional)</label>
+          <input class="form-input" id="conn-auth" placeholder="Bearer token or API key">
+        </div>
+        <div class="modal-actions" style="margin-top: 12px;">
+          <button class="btn-primary" id="conn-save-btn">+ Save Connection</button>
+        </div>
+        <div class="settings-divider"></div>
+        <h3>Saved Connections</h3>
+        <div id="conn-list" class="model-items" style="margin-top: 8px;">
+          <div class="sidebar-empty">No saved connections yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Refresh Modal -->
+  <div class="modal-overlay" id="refresh-modal">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2>🔄 Refresh Data</h2>
+        <button class="modal-close" data-close="refresh-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="sample-intro" style="margin-bottom:12px;">Set up automatic refresh intervals for your data sources to keep dashboards current.</p>
+        <div class="form-group">
+          <label>Auto-Refresh Interval</label>
+          <select class="form-input" id="refresh-interval-select">
+            <option value="0">Disabled (Manual only)</option>
+            <option value="5000">Every 5 seconds</option>
+            <option value="10000">Every 10 seconds</option>
+            <option value="30000">Every 30 seconds</option>
+            <option value="60000">Every 1 minute</option>
+          </select>
+        </div>
+        <div class="modal-actions" style="margin-top: 16px;">
+          <button class="btn-primary" id="refresh-now-btn">Refresh All Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bookmarks Modal (VIZ-6) -->
+  <div class="modal-overlay" id="bookmark-modal">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2>🔖 Bookmarks & Presentation</h2>
+        <button class="modal-close" data-close="bookmark-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="model-form-row">
+          <input class="form-input" id="bookmark-name" placeholder="Bookmark name (e.g. Q3 Sales)">
+          <button class="btn-primary" id="bookmark-add-btn">+ Capture</button>
+        </div>
+        <div class="modal-hint">A bookmark saves the current page, filters, slicers and cross-filters so you can switch views with one click.</div>
+        <div id="bookmark-list" class="model-items"></div>
+        <div class="modal-actions">
+          <button class="btn-secondary" id="present-btn">▶ Presentation Mode</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Sign-In / Account Auth Modal -->
+  <div class="modal-overlay" id="auth-modal">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2>🔑 Account Sign In</h2>
+        <button class="modal-close" data-close="auth-modal">✕</button>
+      </div>
+      <div class="modal-body" style="text-align:center;">
+        <p style="margin-bottom:16px; color:var(--text-2); font-size:0.88rem; line-height:1.5;">
+          Sign in with your Google Account to sync dashboards, cloud connections, and team collaboration.
+        </p>
+
+        <!-- Genuine Official Google Sign-In Popup Button -->
+        <button class="btn-primary" id="google-popup-signin-btn" style="width:100%; display:flex; align-items:center; justify-content:center; gap:10px; background:#fff; color:#333; font-weight:600; border:1px solid #ccc; padding:10px 16px; margin-bottom:14px; border-radius:var(--radius-sm); cursor:pointer;">
+          <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">
+            <path d="M17.64 9.2c0-.74-.06-1.28-.19-1.84H9v3.34h4.96c-.1.83-.64 2.08-1.84 2.92l2.84 2.2c1.7-1.57 2.68-3.88 2.68-6.62z" fill="#4285F4"/>
+            <path d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.84-2.2c-.76.53-1.78.9-3.12.9-2.38 0-4.41-1.57-5.13-3.74L.97 13.04C2.45 15.98 5.48 18 9 18z" fill="#34A853"/>
+            <path d="M3.87 10.78A5.54 5.54 0 0 1 3.58 9c0-.62.11-1.22.29-1.78L.97 4.96A9.008 9.008 0 0 0 0 9c0 1.45.35 2.82.97 4.04l2.9-2.26z" fill="#FBBC05"/>
+            <path d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0 5.48 0 2.45 2.02.97 4.96l2.9 2.26C4.59 5.05 6.62 3.58 9 3.58z" fill="#EA4335"/>
+          </svg>
+          Sign in with Google
+        </button>
+
+        <!-- Official Google Sign-In Container (GIS) -->
+        <div id="g_id_onload_container" style="display:flex; justify-content:center; margin-bottom:14px; min-height:40px;"></div>
+
+        <!-- Google OAuth Client ID Settings -->
+        <details style="text-align:left; margin-bottom:14px; font-size:0.8rem; color:var(--text-3);">
+          <summary style="cursor:pointer; color:var(--accent); font-weight:500;">⚙️ Custom Google OAuth Client ID</summary>
+          <div style="margin-top:8px;">
+            <input class="form-input" id="google-client-id-input" placeholder="Paste Client ID (...apps.googleusercontent.com)">
+            <button class="btn-secondary" id="save-google-client-id-btn" style="width:100%; margin-top:6px;">Save Client ID</button>
+          </div>
+        </details>
+
+        <div class="settings-divider" style="margin:14px 0;"></div>
+
+        <p class="sample-intro" style="margin-bottom:8px; text-align:left; font-weight:600;">Instant Demo Sign-In (Local Testing):</p>
+        <div class="model-form-row">
+          <input class="form-input" id="demo-user-name" placeholder="Name (e.g. Alex River)">
+          <input class="form-input" id="demo-user-email" placeholder="user@example.com">
+          <button class="btn-primary" id="demo-signin-btn">Sign In</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workspaces, Collaboration & Server Audit Modal -->
+  <div class="modal-overlay" id="workspace-modal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>🏢 Workspaces, Collab &amp; Audit</h2>
+        <button class="modal-close" data-close="workspace-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="model-tabs">
+          <button class="ws-tab active" data-wstab="collab">👥 Collab Room</button>
+          <button class="ws-tab" data-wstab="workspaces">🏢 Workspaces</button>
+          <button class="ws-tab" data-wstab="audit">📜 Server Audit</button>
+          <button class="ws-tab" data-wstab="refresh">⏱️ Refresh Jobs</button>
+          <button class="ws-tab" data-wstab="usage">📊 Usage</button>
+          <button class="ws-tab" data-wstab="subscriptions">📬 Subscriptions</button>
+        </div>
+
+        <div class="ws-tab-content active" id="wstab-collab">
+          <div class="model-form-row">
+            <input class="form-input" id="collab-room-input" value="default_workspace" placeholder="Room ID (e.g. team-sales)">
+            <button class="btn-primary" id="collab-join-btn">Join Room</button>
+          </div>
+          <div id="collab-room-status" class="model-hint">Connected room: default_workspace</div>
+        </div>
+
+        <div class="ws-tab-content" id="wstab-workspaces">
+          <div class="model-form-row">
+            <input class="form-input" id="ws-name-input" placeholder="New workspace name">
+            <button class="btn-primary" id="ws-create-btn">+ Create</button>
+            <button class="btn-secondary" id="ws-refresh-btn">Refresh</button>
+          </div>
+          <div id="ws-status" class="model-hint"></div>
+          <div id="ws-list" class="model-items"></div>
+        </div>
+
+        <div class="ws-tab-content" id="wstab-audit">
+          <div class="model-form-row" style="justify-content:space-between;">
+            <button class="btn-secondary" id="audit-refresh-btn">Refresh Audit Log</button>
+            <span class="model-hint" style="margin-bottom:0;">Requires an owner-role server session.</span>
+          </div>
+          <div id="audit-status" class="model-hint"></div>
+          <div id="audit-list" class="model-items"></div>
+        </div>
+
+        <div class="ws-tab-content" id="wstab-refresh">
+          <div class="model-form-row">
+            <input class="form-input" id="rj-source" placeholder="Source ID or name (e.g. Sales Dashboard)">
+            <input class="form-input" id="rj-url" placeholder="Source JSON URL (optional for server run)">
+            <select class="form-input" id="rj-interval" style="max-width:110px;">
+              <option value="1m">Every 1m</option>
+              <option value="5m" selected>Every 5m</option>
+              <option value="15m">Every 15m</option>
+              <option value="1h">Every 1h</option>
+            </select>
+            <label style="display:flex;align-items:center;gap:5px;font-size:0.78rem;color:var(--text-2);white-space:nowrap;">
+              <input type="checkbox" id="rj-incremental"> Incremental
+            </label>
+            <button class="btn-primary" id="rj-create-btn">+ Schedule</button>
+            <button class="btn-secondary" id="rj-refresh-btn">Refresh</button>
+          </div>
+          <div id="rj-status" class="model-hint"></div>
+          <div id="rj-list" class="model-items"></div>
+        </div>
+
+        <div class="ws-tab-content" id="wstab-usage">
+          <div class="model-form-row">
+            <button class="btn-secondary" id="usage-refresh-btn">Refresh Usage Metrics</button>
+          </div>
+          <div id="usage-status" class="model-hint"></div>
+          <div id="usage-summary" class="model-items"></div>
+        </div>
+
+        <div class="ws-tab-content" id="wstab-subscriptions">
+          <div class="model-form-row">
+            <input class="form-input" id="sub-report-id" placeholder="Report ID or title" value="active_dashboard">
+            <input class="form-input" id="sub-recipient" placeholder="Recipient email">
+            <select class="form-input" id="sub-channel" style="max-width:135px;">
+              <option value="email_digest">Email Digest</option>
+              <option value="webhook">Webhook</option>
+            </select>
+            <select class="form-input" id="sub-cadence" style="max-width:105px;">
+              <option value="daily" selected>Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="hourly">Hourly</option>
+            </select>
+          </div>
+          <div class="model-form-row">
+            <input class="form-input" id="sub-webhook-url" placeholder="Webhook URL (required when channel = Webhook)">
+            <button class="btn-primary" id="sub-create-btn">+ Subscribe</button>
+            <button class="btn-secondary" id="sub-refresh-btn">Refresh</button>
+          </div>
+          <div id="sub-status" class="model-hint"></div>
+          <div id="sub-list" class="model-items"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Presentation Overlay (VIZ-6) -->
+  <div class="present-overlay" id="present-overlay" style="display:none">
+    <div class="present-stage" id="present-stage"></div>
+    <div class="present-controls">
+      <button class="present-nav" id="present-prev">‹</button>
+      <span class="present-label" id="present-label"></span>
+      <button class="present-nav" id="present-next">›</button>
+      <button class="present-exit" id="present-exit">✕ Exit</button>
+    </div>
+  </div>
+
   <!-- Right-click Context Menu -->
   <div class="context-menu" id="context-menu">
+    <button class="ctx-btn" id="ctx-bookmark">🔖 Quick Bookmark View</button>
+    <button class="ctx-btn" id="ctx-explain">💡 Explain This Visual</button>
+    <button class="ctx-btn" id="ctx-drillthrough">🔎 Drill Through…</button>
+    <button class="ctx-btn" id="ctx-export">📥 Export Chart Data</button>
+    <div class="ctx-divider"></div>
     <button class="ctx-btn" id="ctx-edit">✏️ Edit Widget</button>
     <button class="ctx-btn" id="ctx-duplicate">⧉ Duplicate</button>
     <div class="ctx-divider"></div>
@@ -565,13 +1286,32 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toast-container"></div>
 
+  <!-- Google Identity Services SDK -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
   <!-- Scripts -->
   <script src="scripts/data.js"></script>
+  <script src="scripts/db.js"></script>
+  <script src="scripts/model.js"></script>
+  <script src="scripts/transforms.js"></script>
+  <script src="scripts/timeintel.js"></script>
   <script src="scripts/persistence.js"></script>
+  <script src="scripts/storage.js"></script>
   <script src="scripts/charts.js"></script>
   <script src="scripts/canvas.js"></script>
   <script src="scripts/insights.js"></script>
   <script src="scripts/export.js"></script>
+  <script src="scripts/vault.js"></script>
+  <script src="scripts/auth.js"></script>
+  <script src="scripts/rls.js"></script>
+  <script src="scripts/collab.js"></script>
+  <script src="scripts/embed-sdk.js"></script>
   <script src="scripts/app.js"></script>
+  <script src="scripts/app-filters.js"></script>
+  <script src="scripts/app-measures.js"></script>
+  <script src="scripts/app-visuals.js"></script>
+  <script src="scripts/app-share.js"></script>
+  <script src="scripts/app-auth.js"></script>
+  <script src="scripts/app-data.js"></script>
 </body>
 </html>

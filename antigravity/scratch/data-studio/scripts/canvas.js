@@ -18,7 +18,12 @@ const CanvasManager = {
       return;
     }
     empty.style.display = 'none';
-    page.widgets.forEach(w => this.appendWidget(w, page, filters));
+    const isMobile = Boolean(document.getElementById('canvas-area')?.classList?.contains('mobile-preview'));
+    const widgets = page.widgets.slice();
+    if (isMobile) {
+      widgets.sort((a, b) => ((a.mobileOrder ?? page.widgets.indexOf(a)) - (b.mobileOrder ?? page.widgets.indexOf(b))));
+    }
+    widgets.forEach(w => this.appendWidget(w, page, filters));
   },
 
   /* ── Append one widget ── */
@@ -32,21 +37,28 @@ const CanvasManager = {
 
   /* ── Build the DOM element ── */
   buildElement(w) {
+    const safeId = App._esc(w.id);
     const el = document.createElement('div');
-    el.className = 'widget';
+    el.className = `widget${w.mobileHidden ? ' mobile-hidden' : ''}`;
     el.id = `widget-${w.id}`;
     el.style.cssText = `grid-column:${w.x+1} / span ${w.w}; grid-row:${w.y+1} / span ${w.h};`;
     el.innerHTML = `
       <div class="widget-header">
-        <span class="widget-title" title="${w.title}">${w.title}</span>
+        <span class="widget-title" title="${App._esc(w.title)}">${App._esc(w.title)}</span>
         <div class="widget-actions">
-          <button class="wact-btn" data-waction="edit"       title="Edit">✏️</button>
+          <button class="wact-btn mobile-only-btn" data-waction="m-up" title="Move Up (Mobile)">↑</button>
+          <button class="wact-btn mobile-only-btn" data-waction="m-down" title="Move Down (Mobile)">↓</button>
+          <button class="wact-btn mobile-only-btn" data-waction="m-hide" title="${w.mobileHidden ? 'Show on Mobile' : 'Hide on Mobile'}">${w.mobileHidden ? '👁‍🗨' : '👁'}</button>
+          <button class="wact-btn${w.annotation ? ' active' : ''}" data-waction="note" title="${w.annotation ? 'Annotation: ' + App._esc(w.annotation) : 'Add Annotation Note'}">${w.annotation ? '💬' : '🗨️'}</button>
+          <button class="wact-btn" data-waction="bm"   title="Quick Bookmark View">🔖</button>
+          <button class="wact-btn" data-waction="exp"  title="Export Chart Data">📥</button>
+          <button class="wact-btn" data-waction="edit" title="Edit">✏️</button>
           <button class="wact-btn danger" data-waction="del" title="Delete">🗑</button>
         </div>
       </div>
-      <div class="widget-body${w.type === 'table' ? ' no-padding' : ''}" id="wbody-${w.id}"></div>
-      <div class="resize-handle" data-wid="${w.id}" title="Drag corner to resize">
-        <span class="resize-size-badge" id="rsz-${w.id}">${w.w}×${w.h}</span>
+      <div class="widget-body${w.type === 'table' ? ' no-padding' : ''}" id="wbody-${safeId}"></div>
+      <div class="resize-handle" data-wid="${safeId}" title="Drag corner to resize">
+        <span class="resize-size-badge" id="rsz-${safeId}">${w.w}×${w.h}</span>
         <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
           <line x1="11" y1="4"  x2="4"  y2="11"/>
           <line x1="11" y1="8"  x2="8"  y2="11"/>
@@ -67,6 +79,7 @@ const CanvasManager = {
     if (type === 'kpi')   { this._renderKPI(body, widget, filters);   return; }
     if (type === 'table') { this._renderTable(body, widget, filters); return; }
     if (type === 'gauge') { this._renderGauge(body, widget, filters); return; }
+    if (type === 'slicer'){ this._renderSlicer(body, widget, filters); return; }
 
     // Chart types
     const wrap = document.createElement('div');
@@ -79,10 +92,44 @@ const CanvasManager = {
 
     const src = DataManager.getSource(widget.config.dataSourceId);
     if (!src) { body.innerHTML = '<div class="widget-no-data"><span>🔌</span>No data source</div>'; return; }
-    const filtered = DataManager.applyFilters(src.data, filters);
+    const filtered = DataManager.applyFilters(src.data, filters, widget.config.dataSourceId);
     if (!filtered.length) { body.innerHTML = '<div class="widget-no-data"><span>📭</span>No data after filters</div>'; return; }
 
-    requestAnimationFrame(() => ChartEngine.render(`canvas-${widget.id}`, widget, filtered));
+    requestAnimationFrame(() => {
+      ChartEngine.render(`canvas-${widget.id}`, widget, filtered);
+      this._appendAnnotationBanner(body, widget);
+    });
+  },
+
+  _appendAnnotationBanner(body, widget) {
+    // SHARE-6: threaded comments. Legacy single `annotation` string is shown
+    // as the first thread entry so old dashboards keep their note.
+    const threads = Array.isArray(widget.comments) ? widget.comments : [];
+    const legacy = widget.annotation ? [{ text: widget.annotation, legacy: true }] : [];
+    const all = [...legacy, ...threads];
+    if (!all.length) return;
+    const open = threads.filter(c => !c.resolved).length + (widget.annotation ? 1 : 0);
+    const existing = body.querySelector('.widget-annotation-banner');
+    if (existing) existing.remove();
+    const banner = document.createElement('div');
+    banner.className = 'widget-annotation-banner';
+    banner.style.cssText = 'padding:4px 9px; background:var(--accent-muted); border-top:1px dashed var(--accent); color:var(--accent); font-size:0.75rem; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-shrink:0; margin-top:auto; cursor:pointer;';
+    const latest = all[all.length - 1];
+    const latestText = String(latest.text || '').slice(0, 80);
+    const escapedLegacy = widget.annotation ? App._esc(widget.annotation) : '';
+
+    banner.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;overflow:hidden;">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${App._esc(latestText)}${all.length > 1 ? ` <em>(${all.length} threads${open ? `, ${open} open` : ''})</em>` : ''}</span>
+        ${widget.annotation ? `<span style="font-size:0.6rem;opacity:0.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📌 ${escapedLegacy}</span>` : ''}
+      </div>
+      <span style="font-size:0.7rem;opacity:0.8;">Open →</span>
+    `;
+    banner.addEventListener('click', (e) => {
+      e.stopPropagation();
+      App.openCommentsModal(widget.id);
+    });
+    body.appendChild(banner);
   },
 
   /* ── KPI Card ── */
@@ -91,16 +138,45 @@ const CanvasManager = {
     const src = DataManager.getSource(config.dataSourceId);
     if (!src) { body.innerHTML = '<div class="kpi-wrap"><div class="kpi-value">—</div></div>'; return; }
 
-    const data   = DataManager.applyFilters(src.data, filters);
+    const data   = DataManager.applyFilters(src.data, filters, config.dataSourceId);
+    const fieldSpec = String(config.valueField || '');
+    if (fieldSpec.startsWith('measure:')) {
+      const measureName = fieldSpec.slice('measure:'.length);
+      const MM = typeof ModelManager !== 'undefined' ? ModelManager : globalThis.ModelManager;
+      const ME = typeof MeasureEvaluator !== 'undefined' ? MeasureEvaluator : globalThis.MeasureEvaluator;
+      const m = MM && typeof MM.getMeasure === 'function' ? MM.getMeasure(measureName) : null;
+      let rawVal = 0;
+      if (m) {
+        try {
+          rawVal = /\b(YTD|QTD|MTD|YOY|MOM|MOVINGAVG)\s*\(/i.test(m.expression)
+            ? MM.evaluateMeasure(measureName, [])
+            : (typeof ME === 'function' ? new ME(data, m.table, [], MM).evaluate(m.expression) : MM.evaluateMeasure(measureName, []));
+        } catch (e) { rawVal = 0; }
+      }
+      const numVal = Number(rawVal);
+      const val = Number.isFinite(numVal) ? numVal : 0;
+      const fmt = m?.format === 'percent' ? `${val.toFixed(1)}%` : m?.format === 'currency' ? `$${this.fmtNum(val)}` : this.fmtNum(val);
+      body.innerHTML = `
+        <div class="kpi-wrap">
+          <div class="kpi-value">${App._esc(fmt)}</div>
+          <div class="kpi-label">${App._esc(measureName)} <span style="opacity:0.6">(measure)</span></div>
+          <div class="kpi-bar"><div class="kpi-bar-fill" style="width:100%"></div></div>
+        </div>
+      `;
+      return;
+    }
+
     const vals   = data.map(r => Number(r[config.valueField])).filter(v => !isNaN(v));
+    const minVal = vals.length ? vals.reduce((a, b) => (b < a ? b : a), vals[0]) : 0;
+    const maxVal = vals.length ? vals.reduce((a, b) => (b > a ? b : a), vals[0]) : 0;
     const aggFn  = config.aggFn || 'sum';
     let value    = 0;
     switch (aggFn) {
       case 'sum':   value = vals.reduce((a,b)=>a+b,0); break;
       case 'avg':   value = vals.reduce((a,b)=>a+b,0) / (vals.length||1); break;
       case 'count': value = data.length; break;
-      case 'min':   value = Math.min(...vals); break;
-      case 'max':   value = Math.max(...vals); break;
+      case 'min':   value = minVal; break;
+      case 'max':   value = maxVal; break;
       default:      value = vals.reduce((a,b)=>a+b,0);
     }
 
@@ -115,12 +191,12 @@ const CanvasManager = {
       changeText  = `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(1)}% vs prior period`;
     }
 
-    const pct = vals.length ? Math.min(1, (value / (Math.max(...vals)||1))) : 0;
+    const pct = vals.length ? Math.min(1, (value / (maxVal || 1))) : 0;
 
     body.innerHTML = `
       <div class="kpi-wrap">
         <div class="kpi-value">${this.fmtNum(value)}</div>
-        <div class="kpi-label">${config.valueField} <span style="opacity:0.6">(${aggFn})</span></div>
+        <div class="kpi-label">${App._esc(config.valueField)} <span style="opacity:0.6">(${App._esc(aggFn)})</span></div>
         ${changeText ? `<div class="kpi-sub ${changeClass}">${changeText}</div>` : ''}
         <div class="kpi-bar"><div class="kpi-bar-fill" style="width:${pct*100}%"></div></div>
       </div>
@@ -133,15 +209,15 @@ const CanvasManager = {
     const src = DataManager.getSource(config.dataSourceId);
     if (!src) { body.innerHTML = '<div class="widget-no-data"><span>🔌</span>No data source</div>'; return; }
 
-    const data = DataManager.applyFilters(src.data, filters);
+    const data = DataManager.applyFilters(src.data, filters, config.dataSourceId);
     const cols = (config.columns && config.columns.length) ? config.columns : src.columns.slice(0, 7);
     const rows = data.slice(0, 200);
 
     body.innerHTML = `
       <div class="widget-table-wrap">
         <table class="widget-table">
-          <thead><tr>${cols.map(c=>`<th title="${c}">${c}</th>`).join('')}</tr></thead>
-          <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td title="${r[c]??''}">${r[c]??'—'}</td>`).join('')}</tr>`).join('')}</tbody>
+          <thead><tr>${cols.map(c=>`<th title="${App._esc(c)}">${App._esc(c)}</th>`).join('')}</tr></thead>
+          <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td title="${App._esc(r[c]??'')}">${App._esc(r[c]??'—')}</td>`).join('')}</tr>`).join('')}</tbody>
         </table>
       </div>
     `;
@@ -153,20 +229,40 @@ const CanvasManager = {
     const src = DataManager.getSource(config.dataSourceId);
     if (!src) { body.innerHTML = ''; return; }
 
-    const data  = DataManager.applyFilters(src.data, filters);
-    const vals  = data.map(r => Number(r[config.valueField])).filter(v => !isNaN(v));
-    const aggFn = config.aggFn || 'avg';
-    let value   = 0;
-    switch (aggFn) {
-      case 'avg':   value = vals.reduce((a,b)=>a+b,0) / (vals.length||1); break;
-      case 'sum':   value = vals.reduce((a,b)=>a+b,0); break;
-      case 'min':   value = Math.min(...vals); break;
-      case 'max':   value = Math.max(...vals); break;
-      case 'count': value = data.length; break;
-      default:      value = vals.reduce((a,b)=>a+b,0) / (vals.length||1);
+    const data  = DataManager.applyFilters(src.data, filters, config.dataSourceId);
+    const fieldSpec = String(config.valueField || '');
+    let value = 0, maxVal = config.maxValue ? Number(config.maxValue) : 100, labelText = `${App._esc(config.valueField)} (${App._esc(config.aggFn || 'avg')})`;
+    if (fieldSpec.startsWith('measure:')) {
+      const measureName = fieldSpec.slice('measure:'.length);
+      const MM = typeof ModelManager !== 'undefined' ? ModelManager : globalThis.ModelManager;
+      const ME = typeof MeasureEvaluator !== 'undefined' ? MeasureEvaluator : globalThis.MeasureEvaluator;
+      const m = MM && typeof MM.getMeasure === 'function' ? MM.getMeasure(measureName) : null;
+      if (m) {
+        try {
+          const rawVal = /\b(YTD|QTD|MTD|YOY|MOM|MOVINGAVG)\s*\(/i.test(m.expression)
+            ? MM.evaluateMeasure(measureName, [])
+            : (typeof ME === 'function' ? new ME(data, m.table, [], MM).evaluate(m.expression) : MM.evaluateMeasure(measureName, []));
+          const numVal = Number(rawVal);
+          value = Number.isFinite(numVal) ? numVal : 0;
+        } catch (e) { value = 0; }
+      }
+      if (!config.maxValue) maxVal = m?.format === 'percent' ? 100 : (Math.abs(value) * 1.25 || 100);
+      labelText = `${App._esc(measureName)} (measure)`;
+    } else {
+      const vals  = data.map(r => Number(r[config.valueField])).filter(v => !isNaN(v));
+      const minVal = vals.length ? vals.reduce((a, b) => (b < a ? b : a), vals[0]) : 0;
+      const maxDataVal = vals.length ? vals.reduce((a, b) => (b > a ? b : a), vals[0]) : 0;
+      const aggFn = config.aggFn || 'avg';
+      switch (aggFn) {
+        case 'avg':   value = vals.reduce((a,b)=>a+b,0) / (vals.length||1); break;
+        case 'sum':   value = vals.reduce((a,b)=>a+b,0); break;
+        case 'min':   value = minVal; break;
+        case 'max':   value = maxDataVal; break;
+        case 'count': value = data.length; break;
+        default:      value = vals.reduce((a,b)=>a+b,0) / (vals.length||1);
+      }
+      maxVal = config.maxValue ? Number(config.maxValue) : (maxDataVal || 100);
     }
-
-    const maxVal  = config.maxValue ? Number(config.maxValue) : (Math.max(...vals) || 100);
     const pct     = Math.max(0, Math.min(1, value / maxVal));
     // Arc from -135° to 135° (270° total) → dasharray of 170 (radius=34)
     const arc     = 170; // circumference portion used
@@ -188,9 +284,68 @@ const CanvasManager = {
           <text x="60" y="74" text-anchor="middle" fill="var(--text-3)" font-size="5.5"
             font-family="Inter">${Math.round(pct*100)}% of ${this.fmtNum(maxVal)}</text>
         </svg>
-        <div class="gauge-label">${config.valueField} (${aggFn})</div>
+        <div class="gauge-label">${labelText}</div>
       </div>
     `;
+  },
+
+  /* ── Slicer (VIZ-3): list of distinct values that filter the page ── */
+  _renderSlicer(body, widget, filters) {
+    const { config } = widget;
+    const src = DataManager.getSource(config.dataSourceId);
+    if (!src) { body.innerHTML = '<div class="widget-no-data"><span>🔌</span>No data source</div>'; return; }
+    const field = config.xField;
+    if (!field) { body.innerHTML = '<div class="widget-no-data"><span>🔍</span>Pick a field</div>'; return; }
+
+    const otherFilters = (filters || []).filter(f => f.column !== field);
+    const data    = DataManager.applyFilters(src.data, otherFilters, config.dataSourceId);
+    const values  = [...new Set(data.map(r => r[field]).filter(v => v !== null && v !== undefined && v !== ''))];
+    const page    = App.getCurrentPage();
+    const active  = (page?.crossFilters || [])
+      .filter(cf => cf.field === field)
+      .flatMap(cf => (cf.multi && typeof cf.value === 'string') ? cf.value.split('||') : [String(cf.value)]);
+
+    const esc = s => App._esc(s);
+    body.innerHTML = `
+      <div class="slicer-wrap">
+        <div class="slicer-search"><input class="slicer-search-input" placeholder="Search ${esc(field)}…"></div>
+        <div class="slicer-list">
+          ${values.map(v=>`
+            <label class="slicer-item ${active.includes(String(v))?'active':''}">
+              <input type="checkbox" class="slicer-check" data-val="${esc(String(v))}" ${active.includes(String(v))?'checked':''}>
+              <span class="slicer-val">${esc(String(v))}</span>
+            </label>`).join('')}
+        </div>
+      </div>
+    `;
+
+    const list = body.querySelector('.slicer-list');
+    const apply = () => {
+      const checked = [...list.querySelectorAll('.slicer-check:checked')].map(c => c.dataset.val);
+      const p = App.getCurrentPage();
+      if (!p.crossFilters) p.crossFilters = [];
+      // Remove existing slicer filters for this field, then add checked ones as OR-group
+      p.crossFilters = p.crossFilters.filter(cf => cf.field !== field || cf.slicer !== field);
+      if (checked.length) {
+        // Use a single cross-filter with multiple values (IN semantics)
+        p.crossFilters.push({ field, value: checked.join('||'), slicer: field, multi: true });
+      }
+      App.saveState();
+      App._renderCrossFilterBar();
+      // Re-render OTHER widgets (not this slicer) so the slicer's own checked
+      // state isn't reset by a full re-render mid-event.
+      App._renderOtherWidgets(widget.id);
+    };
+    list.querySelectorAll('.slicer-check').forEach(c => c.addEventListener('change', apply));
+
+    const search = body.querySelector('.slicer-search-input');
+    search?.addEventListener('input', () => {
+      const q = search.value.toLowerCase();
+      list.querySelectorAll('.slicer-item').forEach(it => {
+        const txt = it.querySelector('.slicer-val')?.textContent.toLowerCase() || '';
+        it.style.display = txt.includes(q) ? '' : 'none';
+      });
+    });
   },
 
   /* ── Number formatter ── */
@@ -247,7 +402,7 @@ const CanvasManager = {
           ghost.className = 'widget-drag-ghost';
           ghost.style.cssText = `width:${el.offsetWidth}px;height:${el.offsetHeight}px;`;
           ghost.innerHTML = `<div class="widget-header" style="cursor:grabbing">
-            <span class="widget-title">${widget.title}</span></div>
+            <span class="widget-title">${App._esc(widget.title)}</span></div>
             <div class="widget-body" style="display:flex;align-items:center;justify-content:center;color:var(--text-3);font-size:0.8rem">Drop to move</div>`;
           document.body.appendChild(ghost);
 
@@ -320,8 +475,29 @@ const CanvasManager = {
     el.querySelectorAll('[data-waction]').forEach(btn => {
       btn.addEventListener('click', e => {
         e.stopPropagation();
+        if (btn.dataset.waction === 'note') {
+          App.openCommentsModal(widget.id);
+        }
+        if (btn.dataset.waction === 'bm')   App.quickBookmarkWidget(widget.id);
+        if (btn.dataset.waction === 'exp')  App.exportWidgetData(widget.id);
         if (btn.dataset.waction === 'edit') App.openWidgetModal(widget.id);
         if (btn.dataset.waction === 'del')  App.deleteWidget(widget.id);
+        if (btn.dataset.waction === 'm-hide') {
+          widget.mobileHidden = !widget.mobileHidden;
+          App.saveState(); App._renderPage();
+        }
+        if (btn.dataset.waction === 'm-up' || btn.dataset.waction === 'm-down') {
+          const ordered = page.widgets.slice().sort((a, b) => ((a.mobileOrder ?? page.widgets.indexOf(a)) - (b.mobileOrder ?? page.widgets.indexOf(b))));
+          ordered.forEach((w, i) => { w.mobileOrder = i; });
+          const curIdx = ordered.findIndex(w => w.id === widget.id);
+          const swapIdx = btn.dataset.waction === 'm-up' ? curIdx - 1 : curIdx + 1;
+          if (swapIdx >= 0 && swapIdx < ordered.length) {
+            const tmp = ordered[curIdx].mobileOrder;
+            ordered[curIdx].mobileOrder = ordered[swapIdx].mobileOrder;
+            ordered[swapIdx].mobileOrder = tmp;
+            App.saveState(); App._renderPage();
+          }
+        }
       });
     });
 
@@ -378,7 +554,7 @@ const CanvasManager = {
         // ✅ Re-render the chart so it fills the new size
         const page = App.getCurrentPage();
         if (page) {
-          const filters = page.filters || [];
+          const filters = typeof App._activeFilters === 'function' ? App._activeFilters(page) : (page.filters || []);
           // For Chart.js types: destroy & re-render
           const inst = ChartEngine.instances[`canvas-${widget.id}`];
           if (inst) {
@@ -419,3 +595,5 @@ const CanvasManager = {
     this.renderContent(widget, el, filters);
   },
 };
+
+if (typeof module !== 'undefined') module.exports = CanvasManager;

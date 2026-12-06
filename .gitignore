@@ -8,8 +8,27 @@
 
 /config/
 
-# Runtime logs
+# Private local Gemini/Antigravity runtime state
+/google_accounts.json
+/installation_id
+/projects.json
+/history/
+/tmp/
+/logs/
+/bin/
+/antigravity-ide/
+/.kilo/
+
+# Runtime logs & DataStudio local artifacts
 antigravity/scratch/data-studio/log/
+antigravity/scratch/data-studio/data/
+antigravity/scratch/data-studio/node_modules/
+antigravity/scratch/data-studio/.freebuff/
+antigravity/scratch/data-studio/.kilo/
+antigravity/scratch/data-studio/temp_test_out.txt
+antigravity/scratch/data-studio/_test_output.txt
+antigravity/scratch/data-studio/_decoded_test_output.txt
+antigravity/scratch/data-studio/test-output.txt
 
 # OS / editor
 .DS_Store

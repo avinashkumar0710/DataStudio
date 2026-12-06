@@ -1,0 +1,16 @@
+# DataStudio — local ignores (project-level; repo root sits above this dir)
+node_modules/
+log/
+data/
+.freebuff/
+.kilo/
+temp_test_out.txt
+_test_output.txt
+_decoded_test_output.txt
+test-output.txt
+server-*.out.log
+server-*.err.log
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

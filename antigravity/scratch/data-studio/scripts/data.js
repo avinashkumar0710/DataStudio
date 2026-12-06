@@ -158,6 +158,24 @@ const DataManager = {
     throw new Error('No array found in JSON response. Try specifying a data path.');
   },
 
+  /* ── Excel (.xlsx / .xls) ── */
+  async parseXLSX(buffer) {
+    const wb = XLSX.read(buffer, { type: 'array' });
+    const name = wb.SheetNames[0];
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '', raw: true });
+    if (!rows.length) throw new Error('Excel sheet "' + name + '" has no rows.');
+    return rows;
+  },
+
+  /* ── Parquet ── */
+  async parseParquet(buffer) {
+    const { parquetReadObjects } = await import('https://cdn.jsdelivr.net/npm/hyparquet@1.14.0/+esm');
+    const res = await parquetReadObjects({ file: buffer });
+    const data = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
+    if (!data.length) throw new Error('Parquet file has no rows.');
+    return data;
+  },
+
   /* ── Source management ── */
   addSource(id, name, rawData) {
     const types   = this.inferTypes(rawData);
@@ -171,21 +189,33 @@ const DataManager = {
   deleteSource(id) { delete this.sources[id]; },
 
   /* ── Filters ── */
-  applyFilters(data, filters = []) {
-    if (!filters.length) return data;
-    return data.filter(row => filters.every(f => {
+  applyFilters(data, filters = [], sourceId = null) {
+    let rows = Array.isArray(data) ? data : [];
+    if (typeof RLSManager !== 'undefined' && RLSManager.filterRows) {
+      rows = RLSManager.filterRows(sourceId, rows);
+    }
+    if (!filters || !filters.length) return rows;
+    return rows.filter(row => filters.every(f => {
       const val  = row[f.column];
       const fVal = f.value;
+      const op   = f.op || f.operator || 'equals';
+      // Multi-value slicer: "a||b||c" → value IN set
+      if (f.multi && typeof fVal === 'string' && fVal.includes('||')) {
+        return fVal.split('||').map(x => x.toLowerCase()).includes(String(val).toLowerCase());
+      }
+      const sVal    = String(val ?? '');
+      const sFVal   = String(fVal ?? '');
       const numVal  = Number(val);
       const numFVal = Number(fVal);
-      switch (f.operator) {
-        case 'equals':     return String(val).toLowerCase() === String(fVal).toLowerCase();
-        case 'not_equals': return String(val).toLowerCase() !== String(fVal).toLowerCase();
-        case 'contains':   return String(val).toLowerCase().includes(String(fVal).toLowerCase());
-        case 'gt':  return numVal > numFVal;
-        case 'lt':  return numVal < numFVal;
-        case 'gte': return numVal >= numFVal;
-        case 'lte': return numVal <= numFVal;
+      const bothNum = !Number.isNaN(numVal) && !Number.isNaN(numFVal) && sVal.trim() !== '' && sFVal.trim() !== '';
+      switch (op) {
+        case 'equals':     return sVal.toLowerCase() === sFVal.toLowerCase();
+        case 'not_equals': return sVal.toLowerCase() !== sFVal.toLowerCase();
+        case 'contains':   return sVal.toLowerCase().includes(sFVal.toLowerCase());
+        case 'gt':  return bothNum ? numVal > numFVal : sVal > sFVal;
+        case 'lt':  return bothNum ? numVal < numFVal : sVal < sFVal;
+        case 'gte': return bothNum ? numVal >= numFVal : sVal >= sFVal;
+        case 'lte': return bothNum ? numVal <= numFVal : sVal <= sFVal;
         default:    return true;
       }
     }));
@@ -237,11 +267,37 @@ const DataManager = {
   serialise() {
     const out = {};
     Object.entries(this.sources).forEach(([id, src]) => {
-      out[id] = { id: src.id, name: src.name, types: src.types, columns: src.columns, rowCount: src.rowCount, data: src.data };
+      out[id] = { id: src.id, name: src.name, types: src.types, columns: src.columns, rowCount: src.rowCount, data: src.data, transform: src.transform || null };
     });
     return out;
   },
+  /**
+   * Rebuild sources from a serialised payload (share link, .dsbi import).
+   *
+   * This data is untrusted: a share link is attacker-controllable. Escaping is
+   * handled at every render sink (App._esc), but we also coerce the shape here
+   * so a malformed payload cannot leave the app with sources whose fields are
+   * undefined (which used to throw inside render paths) or with non-array
+   * columns/data that later code indexes blindly.
+   */
   restore(saved) {
-    Object.values(saved).forEach(src => { this.sources[src.id] = src; });
-  },
+    if (!saved || typeof saved !== 'object') return;
+    this.sources = {};
+    Object.entries(saved).forEach(([id, s]) => {
+      if (!s || typeof s !== 'object') return;
+      const columns = Array.isArray(s.columns) ? s.columns.map(String) : [];
+      const data = Array.isArray(s.data) ? s.data : [];
+      this.sources[id] = {
+        id: String(s.id ?? id),
+        name: String(s.name ?? id),
+        types: (s.types && typeof s.types === 'object') ? s.types : {},
+        columns,
+        rowCount: Number.isFinite(Number(s.rowCount)) ? Number(s.rowCount) : data.length,
+        data,
+        transform: s.transform ?? null,
+      };
+    });
+  }
 };
+
+if (typeof module !== 'undefined') module.exports = DataManager;

@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DataStudio smoke test</title>
+<style>
+  body { font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; background:#0c0e1a; color:#e2e8f0; margin:0; padding:20px; }
+  h1 { font-size:16px; margin:0 0 12px; }
+  #summary { padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; }
+  .pass { background:#064e3b; color:#6ee7b7; }
+  .fail { background:#7f1d1d; color:#fecaca; }
+  .wait { background:#1e293b; color:#94a3b8; }
+  .row { padding:4px 10px; border-left:3px solid #334155; margin:3px 0; }
+  .row.ok { border-color:#10b981; }
+  .row.no { border-color:#ef4444; color:#fecaca; }
+  iframe { width:100%; height:520px; border:1px solid #334155; border-radius:8px; margin-top:14px; background:#fff; }
+</style>
+</head>
+<body>
+  <h1>DataStudio smoke test</h1>
+  <div id="summary" class="wait">running...</div>
+  <div id="results"></div>
+  <iframe id="app-frame" src="../index.html" title="DataStudio"></iframe>
+<script>
+// Generated from the current module split. Proves the app boots AND that the
+// app.js -> feature-module split attached every member at runtime.
+// NOTE: App is declared with `const` in a classic script, so it is a global
+// *lexical* binding, not a property of window. Cross-realm inspection must use
+// frame.contentWindow.eval(...), not contentWindow.App.
+const MOVED = [
+  '_renderFilters',
+  '_addFilter',
+  '_editFilter',
+  '_removeFilter',
+  'toggleCrossFilter',
+  'clearCrossFilters',
+  'drillDown',
+  'resetDrill',
+  '_renderDrillBreadcrumb',
+  '_activeFilters',
+  '_renderCrossFilterBar',
+  'openFilterModal',
+  '_renderModel',
+  'openModelModal',
+  '_populateModelSelects',
+  '_renderModelModal',
+  '_bindModelModal',
+  '_bindTransforms',
+  '_bindTimeIntel',
+  '_openInsights',
+  '_addPage',
+  '_deletePage',
+  '_renamePage',
+  'getCurrentPage',
+  '_switchPage',
+  '_renderTabs',
+  '_renderPage',
+  '_renderOtherWidgets',
+  '_renderVizPanel',
+  '_refreshVizBodies',
+  'openWidgetModal',
+  '_defaultSize',
+  '_collectConfig',
+  '_buildFieldInputs',
+  '_cardinalityHint',
+  '_addWidgetDirect',
+  '_updatePreview',
+  'deleteWidget',
+  '_compactWidgets',
+  'quickBookmarkWidget',
+  'exportWidgetData',
+  '_presentIdx',
+  '_bindPresentation',
+  '_enterPresentation',
+  '_exitPresentation',
+  '_navigatePresentation',
+  '_showSlide',
+  '_refreshTimer',
+  '_openRefreshModal',
+  '_bindRefreshEvents',
+  '_triggerRefresh',
+  '_autoArrangeWidgets',
+  'openShareModal',
+  'generateShareLink',
+  'openPublishModal',
+  'publishDashboard',
+  '_loadFromShareHash',
+  'openChatModal',
+  'closeChatModal',
+  'sendChatMessage',
+  '_parseNaturalLanguageChartIntent',
+  '_buildNaturalLanguageChartIntent',
+  '_applyNaturalLanguageChartIntent',
+  'generateChatResponse',
+  '_openBookmarkModal',
+  '_captureBookmark',
+  '_renderBookmarkList',
+  '_renderBookmarkBar',
+  '_applyBookmark',
+  '_deleteBookmark',
+  '_bindBookmarks',
+  '_getAiApiKey',
+  '_saveAiApiKey',
+  '_openSettings',
+  '_lockReport',
+  '_openVault',
+  '_bindVault',
+  '_openConnectionsModal',
+  '_renderConnections',
+  'openDataModal',
+  '_bindFileUpload',
+  '_showFilePreview',
+  '_normalizeApiAuth',
+  '_buildApiRequestConfig',
+  '_bindAPISource',
+  '_bindDBSource',
+  '_activeStreams',
+  '_bindStreamSource',
+  'drillThrough',
+  'drillThroughBack',
+  'openDrillThroughModal',
+  '_commentAuthor',
+  'openCommentsModal',
+  '_renderComments',
+  'addComment',
+  'resolveComment',
+  'deleteComment',
+];
+const CORE = [
+  'state',
+  'selectedWidgetId',
+  '_previewChart',
+  '_pendingFile',
+  '_pendingApi',
+  '_activeAiApiKey',
+  'init',
+  '_initPWA',
+  'saveState',
+  '_loadState',
+  '_saveDashboard',
+  '_loadDashboard',
+  '_uid',
+  '_renderSidebar',
+  '_renderSources',
+  '_renderFields',
+  '_setActiveSource',
+  '_removeSource',
+  '_toggleTheme',
+  '_applyTheme',
+  'closeModal',
+  'openModal',
+  'showContextMenu',
+  'hideContextMenu',
+  'toast',
+  '_esc',
+  '_bindAll',
+  '_escHtml',
+];
+const EXPECTED = [...CORE, ...MOVED];
+
+const results = [];
+const check = (ok, msg) => results.push({ ok: !!ok, msg });
+
+function finish() {
+  const failed = results.filter(r => !r.ok).length;
+  const sum = document.getElementById('summary');
+  sum.className = failed ? 'fail' : 'pass';
+  sum.textContent = (failed ? 'SMOKE FAIL' : 'SMOKE PASS') +
+    ' - ' + (results.length - failed) + '/' + results.length + ' checks';
+  document.getElementById('results').innerHTML = results
+    .map(r => '<div class="row ' + (r.ok ? 'ok' : 'no') + '">' + (r.ok ? '&#10003;' : '&#10007;') + ' ' + r.msg + '</div>')
+    .join('');
+  document.title = failed ? 'SMOKE FAIL' : 'SMOKE PASS';
+  window.__smoke = { pass: results.length - failed, fail: failed, results };
+}
+
+function run() {
+  const frame = document.getElementById('app-frame');
+  const w = frame.contentWindow;
+  let probe = { error: 'eval failed' };
+  try {
+    probe = w.eval('(' + function (EXPECTED, MOVED, CORE) {
+      const has = (n) => typeof App[n] !== 'undefined';
+      if (typeof App === 'undefined') return { hasApp: false };
+      return {
+        hasApp: true,
+        initFn: typeof App.init === 'function',
+        pagesArr: !!(App.state && Array.isArray(App.state.pages)),
+        currentPageId: !!App.state.currentPageId,
+        memberCount: Object.keys(App).length,
+        missingAll: EXPECTED.filter((n) => !has(n)),
+        missingMoved: MOVED.filter((n) => !has(n)),
+        missingCore: CORE.filter((n) => !has(n)),
+      };
+    }.toString() + ')(' + JSON.stringify(EXPECTED) + ',' + JSON.stringify(MOVED) + ',' + JSON.stringify(CORE) + ')');
+  } catch (e) {
+    probe = { error: e.message };
+  }
+  check(probe && probe.hasApp, 'App loaded in the app realm' + (probe && probe.error ? ' (' + probe.error + ')' : ''));
+  check(!!(probe && probe.initFn), 'App.init is a function');
+  check(!!(probe && probe.pagesArr), 'App.state initialised with a pages array');
+  check(!!(probe && probe.currentPageId), 'App.init ran (currentPageId is set)');
+  if (probe && probe.hasApp) {
+    check(probe.missingAll.length === 0,
+      'all ' + EXPECTED.length + ' App members are present' + (probe.missingAll.length ? ' (missing: ' + probe.missingAll.join(', ') + ')' : ''));
+    check(probe.missingMoved.length === 0,
+      'all ' + MOVED.length + ' split-out members attached from feature modules' + (probe.missingMoved.length ? ' (missing: ' + probe.missingMoved.join(', ') + ')' : ''));
+    check(probe.missingCore.length === 0,
+      'all ' + CORE.length + ' core members still on App' + (probe.missingCore.length ? ' (missing: ' + probe.missingCore.join(', ') + ')' : ''));
+  }
+  try {
+    const doc = w.document;
+    check(!!doc.getElementById('page-tabs'), 'page tabs element rendered');
+    check(!!doc.getElementById('sidebar'), 'sidebar element rendered');
+    check(doc.body.textContent.trim().length > 0, 'page body has content (no blank boot)');
+  } catch (e) {
+    check(false, 'could not inspect the app DOM: ' + e.message);
+  }
+  finish();
+}
+
+const frame = document.getElementById('app-frame');
+frame.addEventListener('load', () => setTimeout(run, 2000));
+</script>
+</body>
+</html>

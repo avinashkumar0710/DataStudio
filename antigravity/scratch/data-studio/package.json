@@ -1,0 +1,15 @@
+{
+  "name": "datastudio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DataStudio local BI workspace",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/runner.js",
+    "test:e2e": "node test/e2e-server.js",
+    "test:all": "node test/runner.js && node test/e2e-server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

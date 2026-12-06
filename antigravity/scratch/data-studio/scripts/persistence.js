@@ -62,7 +62,8 @@ const PersistenceManager = {
           currentPageId: state.currentPageId,
           activeSourceId: state.activeSourceId,
           theme: state.theme,
-          settings: state.settings
+          settings: this._sanitizeShareableSettings(state.settings),
+          bookmarks: state.bookmarks || []
         },
         sources: dataManager.serialise()
       };
@@ -72,7 +73,7 @@ const PersistenceManager = {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `dashboard_${Date.now()}.json`;
+      a.download = `report_${Date.now()}.dsbi`;
       document.body.appendChild(a);
       a.click();
       URL.revokeObjectURL(url);
@@ -131,23 +132,53 @@ const PersistenceManager = {
   },
 
   /**
-   * Encode the full dashboard state into a URL-safe base64 string.
-   * Optionally compresses with the built-in CompressionStream (gzip) when available.
-   * Returns an object: { data, compressed }
+   * HIGH-1: strip credential-bearing fields from settings before they are
+   * embedded in a share/publish URL so secrets never leave the browser.
+   * Denylist is name-based and fails closed: any settings key matching
+   * key/token/secret/password/credential/auth is dropped (a false positive
+   * merely omits a harmless preference from the link; a false negative would
+   * leak a credential).
    */
-  async encodeShare(state, dataManager, compress = true) {
-    const payload = {
+  _sanitizeShareableSettings(settings) {
+    if (!settings || typeof settings !== 'object') return {};
+    const SECRET_KEY_RE = /key|token|secret|password|credential|auth/i;
+    const out = {};
+    Object.entries(settings).forEach(([name, value]) => {
+      if (SECRET_KEY_RE.test(name)) return;
+      out[name] = value;
+    });
+    return out;
+  },
+
+  /**
+   * Assemble the shareable payload (share links + publish URLs).
+   * Settings pass through _sanitizeShareableSettings so credentials such as
+   * the AI API key are never serialized into the URL hash.
+   */
+  _buildSharePayload(state, dataManager) {
+    return {
       v: 1,
       state: {
         pages: state.pages,
         currentPageId: state.currentPageId,
         activeSourceId: state.activeSourceId,
         theme: state.theme,
-        settings: state.settings
+        settings: this._sanitizeShareableSettings(state.settings),
+        bookmarks: state.bookmarks || []
       },
       sources: dataManager.serialise(),
-      chat: this.getAllChatSessions()
+      chat: this.getAllChatSessions(),
+      lock: localStorage.getItem('ds_lock') || null
     };
+  },
+
+  /**
+   * Encode the full dashboard state into a URL-safe base64 string.
+   * Optionally compresses with the built-in CompressionStream (gzip) when available.
+   * Returns an object: { data, compressed }
+   */
+  async encodeShare(state, dataManager, compress = true) {
+    const payload = this._buildSharePayload(state, dataManager);
     const json = JSON.stringify(payload);
     const bytes = new TextEncoder().encode(json);
 
@@ -244,3 +275,5 @@ const PersistenceManager = {
     return bytes;
   }
 };
+
+if (typeof module !== 'undefined') module.exports = PersistenceManager;
