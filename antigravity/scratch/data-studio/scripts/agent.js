@@ -131,7 +131,8 @@ const AgentOrchestrator = {
         });
         const seen = new Set();
         let duplicates = 0;
-        rows.forEach(r => {
+        const dedupeSample = rows.length > 50000 ? rows.slice(0, 50000) : rows;
+        dedupeSample.forEach(r => {
           const sig = JSON.stringify(r);
           if (seen.has(sig)) duplicates++;
           else seen.add(sig);
@@ -145,6 +146,7 @@ const AgentOrchestrator = {
           catCols,
           nulls,
           duplicates,
+          duplicatesSampled: rows.length > 50000,
           stats,
           outliers
         };
@@ -527,9 +529,13 @@ const AgentOrchestrator = {
       if (relRes.addedCount) actions.push(`Added ${relRes.addedCount} relationship(s).`);
     }
 
+    // Pick meaningful dimension & metric (skip index/ID/date-part columns)
+    const isMetaNum = (c) => /^(row_?index|index|idx|id|.*_id|year|month|day|hour|minute|flight|tailnum)$/i.test(String(c || '').trim());
+    const metricCol = profile.numCols.find(c => !isMetaNum(c)) || profile.numCols[0];
+
     // Step 5 (optional): Create and validate a DAX measure
-    if (wantsMeasure && profile.numCols.length) {
-      const col = profile.numCols[0];
+    if (wantsMeasure && metricCol) {
+      const col = metricCol;
       const mName = `Agent_Total_${col.replace(/[^A-Za-z0-9_]/g, '_')}`;
       emit({ phase: 'tool_call', title: `create_measure (${mName})`, detail: `Creating and test-evaluating SUM(${col}) on ${profile.name}.` });
       const mRes = await this.executeTool('create_measure', {
@@ -547,8 +553,7 @@ const AgentOrchestrator = {
     }
 
     // Step 6: Query top segment to ground conclusions
-    const dimCol = profile.catCols.find(c => !/id|code|uuid/i.test(c)) || profile.catCols[0];
-    const metricCol = profile.numCols[0];
+    const dimCol = profile.catCols.find(c => !/id|code|uuid|tailnum/i.test(c)) || profile.catCols[0];
     let topFinding = '';
     if (dimCol && metricCol) {
       emit({ phase: 'tool_call', title: 'query_data', detail: `Ranking top ${dimCol} segments by SUM(${metricCol}).` });
