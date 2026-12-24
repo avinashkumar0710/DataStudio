@@ -213,9 +213,8 @@ Object.assign(App, {
         const page = this.getCurrentPage();
         const { w, h } = this._defaultSize();
         const page_widgets = page.widgets;
-        // Find next free Y row
-        const nextY = page_widgets.length ? Math.max(...page_widgets.map(ww=>ww.y+ww.h)) : 0;
-        page_widgets.push({ id:this._uid(), type:selectedType, title, x:0, y:nextY, w, h, config });
+        const pos = CanvasManager.findNextSlot(page_widgets, w, h);
+        page_widgets.push({ id:this._uid(), type:selectedType, title, x:pos.x, y:pos.y, w, h, config });
       }
 
       this.saveState();
@@ -358,17 +357,17 @@ Object.assign(App, {
   },
 
   /* Add a widget directly from the Visualizations panel (no review step). */
-  _addWidgetDirect(type, dsId) {
+  _addWidgetDirect(type, dsId, configOverride = null, titleOverride = null) {
     const src = DataManager.getSource(dsId);
     if (!src) { this.toast('Select a data source first.','error'); return; }
     const ct  = CHART_TYPES.find(c=>c.id===type);
     const body = document.getElementById(`viz-body-${type}`) || document;
-    const config = this._collectConfig(type, dsId, src, 'vz', body);
-    const title  = ct?.label || 'Widget';
+    const config = configOverride ? { dataSourceId: dsId, ...configOverride } : this._collectConfig(type, dsId, src, 'vz', body);
+    const title  = titleOverride || ct?.label || 'Widget';
     const page   = this.getCurrentPage();
     const { w, h } = this._defaultSize();
-    const nextY  = page.widgets.length ? Math.max(...page.widgets.map(ww=>ww.y+ww.h)) : 0;
-    page.widgets.push({ id:this._uid(), type, title, x:0, y:nextY, w, h, config });
+    const pos = CanvasManager.findNextSlot(page.widgets, w, h);
+    page.widgets.push({ id:this._uid(), type, title, x:pos.x, y:pos.y, w, h, config });
     Logger.action('Widget added', { type, dsId, title });
     this.saveState();
     this._renderPage();
@@ -701,23 +700,24 @@ Object.assign(App, {
     // 2-column or 3-column layout depending on size, starting from top left
     let currentX = 0;
     let currentY = 0;
+    let rowHeight = 0;
     const maxCols = 12;
 
     page.widgets.forEach(w => {
-      // Determine columns based on type
-      let width = w.w;
-      let height = w.h;
+      const width = Math.max(1, Math.min(maxCols, Number(w.w) || 6));
+      const height = Math.max(1, Number(w.h) || 5);
 
-      // Fit layout
       if (currentX + width > maxCols) {
         currentX = 0;
-        currentY += 5; // Move to next row
+        currentY += (rowHeight || height);
+        rowHeight = 0;
       }
 
       w.x = currentX;
       w.y = currentY;
 
       currentX += width;
+      rowHeight = Math.max(rowHeight, height);
     });
 
     // Save and render

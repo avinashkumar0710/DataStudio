@@ -251,6 +251,7 @@
         <select class="viz-ds-select" id="viz-ds-select">
           <option value="">Select data source…</option>
         </select>
+        <button class="btn-primary" id="auto-dashboard-btn" style="width:100%;font-size:0.78rem;padding:7px 10px;" title="Auto-analyze active data source and generate charts">⚡ Auto-Analyze &amp; Build Charts</button>
       </div>
       <div class="viz-list" id="viz-list"></div>
     </aside>
@@ -269,7 +270,7 @@
             </svg>
           </div>
           <h3>Start Building Your Dashboard</h3>
-          <p>Upload a CSV/JSON/Excel/Parquet file or connect a REST API, then add visualizations to your canvas.</p>
+          <p>Upload CSV/JSON/Excel/Parquet or load sample data — DataStudio can auto-analyze your dataset and build charts automatically.</p>
           <div class="empty-cta">
             <button class="btn-primary" id="empty-upload-btn">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:16px;height:16px"><path d="M9 1v10M5 5l4-4 4 4"/><path d="M2 13v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
@@ -294,6 +295,10 @@
         <button class="modal-close" data-close="datasource-modal">✕</button>
       </div>
       <div class="modal-body">
+        <label class="checkbox-row" style="margin-bottom:10px;font-size:0.8rem;color:var(--text-2);">
+          <input type="checkbox" id="auto-build-on-import" checked>
+          <span>✨ Auto-analyze &amp; generate dashboard charts when importing into an empty page</span>
+        </label>
         <div class="src-tabs">
           <button class="src-tab active" data-tab="file">📁 File Upload</button>
           <button class="src-tab" data-tab="api">🌐 REST API</button>
@@ -560,6 +565,7 @@
     <div class="modal modal-lg">
       <div class="modal-header">
         <h2><span class="ai-badge">✨ AI</span> Data Insights</h2>
+        <button class="btn-primary" id="insights-auto-build-btn" style="padding:5px 12px;font-size:0.78rem;margin-left:auto;margin-right:10px;">⚡ Auto-Build Charts</button>
         <button class="modal-close" data-close="insights-modal">✕</button>
       </div>
       <div class="modal-body" id="insights-body">

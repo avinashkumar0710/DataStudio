@@ -75,6 +75,299 @@ const InsightsEngine = {
     }
   },
 
+  /* ── Auto-Analyze & Auto-Build Chart Recommender ── */
+  recommendWidgets(src) {
+    if (!src || !Array.isArray(src.data) || !src.data.length || !Array.isArray(src.columns)) {
+      return [];
+    }
+    const { data, columns, types = {}, id: sourceId, name: sourceName = 'Dataset' } = src;
+    const total = data.length;
+    const isRateName = c => /(rate|pct|percent|ratio|margin|score|rating|satisfaction|growth|avg|average|expectancy|yield|price)/i.test(c);
+    const isTimeName = c => /^(date|month|quarter|week|day|time|period|timestamp|year)$/i.test(c) || /date$|month$|quarter$|period$/i.test(c);
+    const isIdName = c => /(^id$|_id$|id$|num$|index|code|zip|postal|year$|monthnum)/i.test(c);
+    const metricPriorityScore = c => {
+      const lc = String(c).toLowerCase();
+      if (/revenue|sales|income|turnover|gdp/.test(lc)) return 100;
+      if (/profit|margin|ebit|net/.test(lc)) return 90;
+      if (/amount|value|total|volume|units|qty|quantity|population|close/.test(lc)) return 80;
+      if (/price|cost|spend|budget|satisfaction|score|rate/.test(lc)) return 70;
+      return 10;
+    };
+
+    const profiles = columns.map(col => {
+      const type = types[col] || 'string';
+      const seen = new Set();
+      let nulls = 0;
+      const numVals = [];
+      for (const row of data) {
+        const v = row[col];
+        if (v === null || v === undefined || v === '') { nulls++; continue; }
+        seen.add(String(v));
+        if (type === 'number') {
+          const n = Number(v);
+          if (Number.isFinite(n)) numVals.push(n);
+        }
+      }
+      const dm = typeof DataManager !== 'undefined' ? DataManager : globalThis.DataManager;
+      const s = numVals.length && dm && typeof dm.stats === 'function' ? dm.stats(numVals) : null;
+      const distinct = seen.size;
+      const idLike = isIdName(col) || (type === 'string' && distinct >= total * 0.9 && total > 15);
+      const timeLike = type === 'date' || (type !== 'number' && isTimeName(col)) || (/date|time|month|quarter/i.test(col) && !/num$/i.test(col) && type !== 'number');
+      return { col, type, distinct, nulls, stdDev: s ? s.stdDev : 0, idLike, timeLike, rateLike: isRateName(col) };
+    });
+
+    const timeCols = profiles.filter(p => p.timeLike && p.distinct >= 2).sort((a, b) => (b.type === 'date' ? 1 : 0) - (a.type === 'date' ? 1 : 0));
+    const metricCols = profiles
+      .filter(p => p.type === 'number' && !p.idLike)
+      .sort((a, b) => (metricPriorityScore(b.col) - metricPriorityScore(a.col)) || (b.stdDev - a.stdDev));
+    const fallbackNum = metricCols.length ? metricCols : profiles.filter(p => p.type === 'number');
+    const catCols = profiles
+      .filter(p => p.type !== 'number' && !p.timeLike && !p.idLike && p.distinct >= 2 && p.distinct <= 30)
+      .sort((a, b) => {
+        const aIdeal = a.distinct >= 3 && a.distinct <= 10 ? 1 : 0;
+        const bIdeal = b.distinct >= 3 && b.distinct <= 10 ? 1 : 0;
+        if (aIdeal !== bIdeal) return bIdeal - aIdeal;
+        return a.distinct - b.distinct;
+      });
+
+    const aggFor = col => (isRateName(col) ? 'avg' : 'sum');
+    const kpiLabelPrefix = col => (aggFor(col) === 'avg' ? 'Avg' : 'Total');
+
+    const widgets = [];
+    const primaryMetric = fallbackNum[0]?.col || null;
+    const secondaryMetric = fallbackNum[1]?.col || null;
+    const timeCol = timeCols[0]?.col || null;
+    const cat1 = catCols[0] || null;
+    const cat2 = catCols[1] || null;
+
+    // 1. Row 0: Executive KPI strip (up to 3 key metrics)
+    const kpiMetrics = fallbackNum.slice(0, 3);
+    if (kpiMetrics.length) {
+      const kpiW = Math.floor(12 / kpiMetrics.length);
+      kpiMetrics.forEach((m, idx) => {
+        const aggFn = aggFor(m.col);
+        widgets.push({
+          type: 'kpi',
+          title: `${kpiLabelPrefix(m.col)} ${m.col}`,
+          x: idx * kpiW,
+          y: 0,
+          w: kpiW,
+          h: 3,
+          config: { dataSourceId: sourceId, valueField: m.col, aggFn }
+        });
+      });
+    } else {
+      widgets.push({
+        type: 'table',
+        title: `${sourceName} Preview`,
+        x: 0,
+        y: 0,
+        w: 12,
+        h: 6,
+        config: { dataSourceId: sourceId, columns: columns.slice(0, 6) }
+      });
+      return widgets;
+    }
+
+    const row1Y = 3;
+    const row2Y = 8;
+    let usedCat1InRow1 = false;
+    let usedCat2 = false;
+    let addedScatter = false;
+
+    // 2. Row 1 Left: Time trend + Forecast OR Primary Category Bar OR Distribution Histogram
+    if (timeCol && primaryMetric) {
+      const canForecast = timeCols[0].distinct >= 2;
+      widgets.push({
+        type: 'line',
+        title: `${primaryMetric} Trend${canForecast ? ' & Forecast' : ''}`,
+        x: 0,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: {
+          dataSourceId: sourceId,
+          xField: timeCol,
+          yField: primaryMetric,
+          aggFn: aggFor(primaryMetric),
+          ...(canForecast ? { forecastSteps: 3 } : {})
+        }
+      });
+    } else if (cat1 && primaryMetric) {
+      usedCat1InRow1 = true;
+      widgets.push({
+        type: cat1.distinct > 8 ? 'hbar' : 'bar',
+        title: `${primaryMetric} by ${cat1.col}`,
+        x: 0,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: cat1.col, yField: primaryMetric, aggFn: aggFor(primaryMetric) }
+      });
+    } else {
+      widgets.push({
+        type: 'histogram',
+        title: `${primaryMetric} Distribution`,
+        x: 0,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, valueField: primaryMetric, binCount: 10 }
+      });
+    }
+
+    // 3. Row 1 Right: Primary Category Bar OR Secondary Breakdown OR Scatter/Table
+    if (!usedCat1InRow1 && cat1 && primaryMetric) {
+      usedCat1InRow1 = true;
+      widgets.push({
+        type: cat1.distinct > 8 ? 'hbar' : 'bar',
+        title: `${primaryMetric} by ${cat1.col}`,
+        x: 6,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: cat1.col, yField: primaryMetric, aggFn: aggFor(primaryMetric) }
+      });
+    } else if (cat2 && primaryMetric) {
+      usedCat2 = true;
+      widgets.push({
+        type: cat2.distinct <= 8 ? 'donut' : 'hbar',
+        title: `${primaryMetric} Share by ${cat2.col}`,
+        x: 6,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: cat2.col, yField: primaryMetric, aggFn: aggFor(primaryMetric) }
+      });
+    } else if (secondaryMetric) {
+      addedScatter = true;
+      widgets.push({
+        type: 'scatter',
+        title: `${primaryMetric} vs ${secondaryMetric}`,
+        x: 6,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: primaryMetric, yField: secondaryMetric }
+      });
+    } else {
+      widgets.push({
+        type: 'table',
+        title: `${sourceName} Records`,
+        x: 6,
+        y: row1Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, columns: columns.slice(0, 6) }
+      });
+    }
+
+    // 4. Row 2 Left: Composition Donut (secondary dimension or unused category) OR Scatter
+    if (cat2 && !usedCat2 && primaryMetric) {
+      usedCat2 = true;
+      widgets.push({
+        type: cat2.distinct <= 8 ? 'donut' : 'bar',
+        title: `${primaryMetric} Share by ${cat2.col}`,
+        x: 0,
+        y: row2Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: cat2.col, yField: primaryMetric, aggFn: aggFor(primaryMetric) }
+      });
+    } else if (cat1 && !usedCat1InRow1 && primaryMetric) {
+      widgets.push({
+        type: cat1.distinct <= 8 ? 'donut' : 'bar',
+        title: `${primaryMetric} Share by ${cat1.col}`,
+        x: 0,
+        y: row2Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: cat1.col, yField: primaryMetric, aggFn: aggFor(primaryMetric) }
+      });
+    } else if (secondaryMetric && !addedScatter) {
+      addedScatter = true;
+      widgets.push({
+        type: 'scatter',
+        title: `${primaryMetric} vs ${secondaryMetric}`,
+        x: 0,
+        y: row2Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: primaryMetric, yField: secondaryMetric }
+      });
+    }
+
+    // 5. Row 2 Right: Multi-Metric Mixed Comparison OR Strongest Correlation OR Data Table
+    const row2RightX = widgets.some(w => w.y === row2Y && w.x === 0) ? 6 : 0;
+    const xDim = cat1?.col || timeCol;
+    if (secondaryMetric && xDim && primaryMetric) {
+      widgets.push({
+        type: 'mixed',
+        title: `${primaryMetric} & ${secondaryMetric} by ${xDim}`,
+        x: row2RightX,
+        y: row2Y,
+        w: 6,
+        h: 5,
+        config: {
+          dataSourceId: sourceId,
+          xField: xDim,
+          yField: primaryMetric,
+          y2Field: secondaryMetric,
+          aggFn: aggFor(primaryMetric)
+        }
+      });
+    } else if (fallbackNum.length >= 2 && !addedScatter) {
+      const c1 = fallbackNum[0].col;
+      const c2 = fallbackNum[1].col;
+      const xVals = data.map(r => Number(r[c1]) || 0);
+      const yVals = data.map(r => Number(r[c2]) || 0);
+      const r = this._pearson(xVals, yVals);
+      const corrLabel = Number.isFinite(r) ? ` (r=${r.toFixed(2)})` : '';
+      widgets.push({
+        type: 'scatter',
+        title: `${c1} vs ${c2}${corrLabel}`,
+        x: row2RightX,
+        y: row2Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, xField: c1, yField: c2 }
+      });
+    } else if (!widgets.some(w => w.type === 'table')) {
+      widgets.push({
+        type: 'table',
+        title: `${sourceName} Records`,
+        x: row2RightX,
+        y: row2Y,
+        w: 6,
+        h: 5,
+        config: { dataSourceId: sourceId, columns: columns.slice(0, 6) }
+      });
+    }
+
+    return widgets;
+  },
+
+  buildAutoDashboard(sourceId) {
+    const dm = typeof DataManager !== 'undefined' ? DataManager : globalThis.DataManager;
+    const src = dm && typeof dm.getSource === 'function' ? dm.getSource(sourceId) : null;
+    if (!src || !src.data || !src.data.length) {
+      throw new Error('No data available to auto-analyze.');
+    }
+    const analysis = this._builtinAnalysis(src);
+    const widgets = this.recommendWidgets(src);
+    const summaryInsight = analysis.insights.find(i => /Trend|Correlation|Distribution/i.test(i.title)) || analysis.insights[0];
+    if (widgets.length && summaryInsight) {
+      const firstChart = widgets.find(w => w.type !== 'kpi') || widgets[0];
+      firstChart.annotation = summaryInsight.text.split('\n')[0];
+    }
+    return {
+      source: src,
+      widgets,
+      analysis,
+      summary: summaryInsight ? summaryInsight.text : `${src.name}: ${src.rowCount} rows analyzed.`
+    };
+  },
+
   /* ── Built-in statistical analysis ── */
   _builtinAnalysis(src) {
     const { data, columns, types, name } = src;

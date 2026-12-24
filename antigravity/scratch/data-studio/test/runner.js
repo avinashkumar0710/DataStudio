@@ -1467,6 +1467,71 @@ asyncChecks.push(async () => {
     'index.html includes all roadmap UI controls (SQL proxy, OAuth2, sensitivity, embed SDK, server RLS, mobile builder, usage, subscriptions)'
   );
 
+  // Left-to-right widget slot placement
+  const placed6 = [];
+  const slots6 = [0, 1, 2, 3].map(() => {
+    const p = CanvasManager.findNextSlot(placed6, 6, 5);
+    placed6.push({ x: p.x, y: p.y, w: 6, h: 5 });
+    return p;
+  });
+  assert(
+    slots6[0].x === 0 && slots6[0].y === 0 &&
+    slots6[1].x === 6 && slots6[1].y === 0 &&
+    slots6[2].x === 0 && slots6[2].y === 5 &&
+    slots6[3].x === 6 && slots6[3].y === 5,
+    'CanvasManager.findNextSlot places 6-col widgets left-to-right before wrapping to next row'
+  );
+  const placed4 = [];
+  const slots4 = [0, 1, 2, 3].map(() => {
+    const p = CanvasManager.findNextSlot(placed4, 4, 4);
+    placed4.push({ x: p.x, y: p.y, w: 4, h: 4 });
+    return p;
+  });
+  assert(
+    slots4[0].x === 0 && slots4[0].y === 0 &&
+    slots4[1].x === 4 && slots4[1].y === 0 &&
+    slots4[2].x === 8 && slots4[2].y === 0 &&
+    slots4[3].x === 0 && slots4[3].y === 4,
+    'CanvasManager.findNextSlot places three 4-col widgets across row 0 before wrapping'
+  );
+
+  // Auto-analyze & auto-build dashboard recommender
+  const InsightsAuto = require('../scripts/insights.js');
+  const salesAutoSrc = DataManager.addSource('auto_sales', 'Auto Sales', DataManager.getSampleData('sales').rows);
+  const autoPlan = InsightsAuto.buildAutoDashboard('auto_sales');
+  const hasOverlap = (list) => list.some((a, i) => list.some((b, j) =>
+    i < j && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+  ));
+  const chartKinds = autoPlan.widgets.filter(w => !['kpi', 'table'].includes(w.type));
+  assert(
+    autoPlan.widgets.length >= 6 &&
+    autoPlan.widgets.some(w => w.type === 'kpi' && w.y === 0) &&
+    autoPlan.widgets.some(w => w.type === 'line' && w.config.forecastSteps === 3) &&
+    autoPlan.widgets.some(w => w.type === 'bar' && w.config.xField === 'Region') &&
+    autoPlan.widgets.some(w => w.type === 'donut' && w.config.xField === 'Product') &&
+    autoPlan.widgets.some(w => w.type === 'mixed') &&
+    autoPlan.widgets.every(w => w.x >= 0 && w.w > 0 && w.x + w.w <= 12) &&
+    !hasOverlap(autoPlan.widgets) &&
+    chartKinds.every(w => Boolean(ChartEngine.buildConfig(w, salesAutoSrc.data))),
+    'InsightsEngine.buildAutoDashboard generates KPI strip, forecast line, bar, donut, and mixed charts with valid non-overlapping configs'
+  );
+  const popAutoSrc = DataManager.addSource('auto_pop', 'Auto Population', DataManager.getSampleData('population').rows);
+  const stocksAutoSrc = DataManager.addSource('auto_stocks', 'Auto Stocks', DataManager.getSampleData('stocks').rows);
+  const popPlan = InsightsAuto.buildAutoDashboard('auto_pop');
+  const stocksPlan = InsightsAuto.buildAutoDashboard('auto_stocks');
+  assert(
+    popPlan.widgets.length >= 4 && !hasOverlap(popPlan.widgets) &&
+    stocksPlan.widgets.length >= 4 && !hasOverlap(stocksPlan.widgets) &&
+    popPlan.widgets.some(w => w.type === 'kpi' && /GrowthRate_Pct/i.test(w.config.valueField) && w.config.aggFn === 'avg') &&
+    popPlan.widgets.filter(w => !['kpi', 'table'].includes(w.type)).every(w => Boolean(ChartEngine.buildConfig(w, popAutoSrc.data))) &&
+    stocksPlan.widgets.filter(w => !['kpi', 'table'].includes(w.type)).every(w => Boolean(ChartEngine.buildConfig(w, stocksAutoSrc.data))),
+    'InsightsEngine.buildAutoDashboard profiles Population and Stocks datasets cleanly and uses avg aggregation on rate KPIs'
+  );
+  assert(
+    ['id="auto-dashboard-btn"', 'id="insights-auto-build-btn"', 'id="auto-build-on-import"'].every(m => indexHtml.includes(m)),
+    'index.html exposes Auto-Analyze & Build Charts button, Insights auto-build action, and auto-build-on-import toggle'
+  );
+
   console.log('\n==============================================');
   console.log(`📊 TEST RESULTS: ${passed} Passed, ${failed} Failed`);
   console.log('==============================================');

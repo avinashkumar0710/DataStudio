@@ -594,6 +594,32 @@ const CanvasManager = {
     if (body) { body.innerHTML = ''; body.className = `widget-body${widget.type==='table'?' no-padding':''}`; }
     this.renderContent(widget, el, filters);
   },
+
+  /* ── Find first free (x, y) grid slot scanning left-to-right across each row ── */
+  findNextSlot(widgets = [], w = 6, h = 5, maxCols = 12) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const width = Math.max(1, Math.min(maxCols, Number(w) || 6));
+    const height = Math.max(1, Number(h) || 5);
+    const maxY = list.length
+      ? Math.max(...list.map(ew => (Number(ew?.y) || 0) + (Number(ew?.h) || 1)))
+      : 0;
+
+    const overlaps = (x, y) => list.some(ew => {
+      if (!ew) return false;
+      const ex = Number(ew.x) || 0;
+      const ey = Number(ew.y) || 0;
+      const ewW = Math.max(1, Number(ew.w) || 1);
+      const ewH = Math.max(1, Number(ew.h) || 1);
+      return x < ex + ewW && x + width > ex && y < ey + ewH && y + height > ey;
+    });
+
+    for (let y = 0; y <= maxY; y++) {
+      for (let x = 0; x <= maxCols - width; x++) {
+        if (!overlaps(x, y)) return { x, y };
+      }
+    }
+    return { x: 0, y: maxY };
+  },
 };
 
 if (typeof module !== 'undefined') module.exports = CanvasManager;

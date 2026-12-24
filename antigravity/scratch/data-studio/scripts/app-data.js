@@ -83,6 +83,7 @@ Object.assign(App, {
       this.closeModal('datasource-modal');
       this._renderSidebar();
       this.toast(`"${src.name}" imported — ${src.rowCount} rows ✅`,'success');
+      window.dispatchEvent(new CustomEvent('ds:auto-analyze-source', { detail: { sourceId: id } }));
     });
   },
 
@@ -251,6 +252,7 @@ Object.assign(App, {
       document.getElementById('confirm-api-btn').disabled=true;
       this.saveState(); this.closeModal('datasource-modal'); this._renderSidebar();
       this.toast(`"${src.name}" imported — ${src.rowCount} rows ✅`,'success');
+      window.dispatchEvent(new CustomEvent('ds:auto-analyze-source', { detail: { sourceId: id } }));
     });
   },
 
@@ -315,6 +317,7 @@ Object.assign(App, {
         this.saveState(); this.closeModal('datasource-modal'); this._renderSidebar();
         if (rStatus) rStatus.textContent = `Imported ${src.rowCount} rows from ${dialect}.`;
         this.toast(`"${src.name}" loaded — ${src.rowCount} rows ✅`, 'success');
+        window.dispatchEvent(new CustomEvent('ds:auto-analyze-source', { detail: { sourceId: id } }));
       } catch (e) {
         if (rStatus) rStatus.textContent = `Error: ${e.message}`;
         this.toast(`SQL proxy error: ${e.message}`, 'error');
@@ -385,6 +388,7 @@ Object.assign(App, {
         this.closeModal('datasource-modal');
         this._renderSidebar();
         this.toast(`"${src.name}" loaded — ${src.rowCount} rows ✅`,'success');
+        window.dispatchEvent(new CustomEvent('ds:auto-analyze-source', { detail: { sourceId: id } }));
       } catch (err) {
         this.toast(`Query error: ${err.message}`,'error');
         statusEl.textContent = `Error: ${err.message}`;

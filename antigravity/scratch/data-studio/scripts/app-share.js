@@ -553,12 +553,15 @@ Object.assign(App, {
 
     const size = this._defaultSize ? this._defaultSize() : { w: 6, h: 5 };
     const nextY = page.widgets.length ? Math.max(...page.widgets.map((w) => (w.y || 0) + (w.h || 0))) : 0;
+    const pos = (typeof CanvasManager !== 'undefined' && typeof CanvasManager.findNextSlot === 'function')
+      ? CanvasManager.findNextSlot(page.widgets, size.w, size.h)
+      : { x: 0, y: nextY };
     const widget = {
       id: this._uid ? this._uid() : `nl-${Date.now()}`,
       type: intent.chartType || 'bar',
       title: intent.title || `${intent.metricField} by ${intent.groupField}`,
-      x: 0,
-      y: nextY,
+      x: pos.x,
+      y: pos.y,
       w: size.w,
       h: size.h,
       config: {

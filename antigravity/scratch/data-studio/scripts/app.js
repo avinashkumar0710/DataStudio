@@ -653,6 +653,7 @@ const App = {
         this.closeModal('datasource-modal');
         this._renderSidebar();
         this.toast(`"${src.name}" loaded — ${src.rowCount} rows ✅`,'success');
+        window.dispatchEvent(new CustomEvent('ds:auto-analyze-source', { detail: { sourceId: id } }));
       });
     });
 
@@ -1238,7 +1239,9 @@ const App = {
       const orig = page?.widgets.find(w=>w.id===this.selectedWidgetId);
       if (orig) {
         const dup = JSON.parse(JSON.stringify(orig));
-        dup.id = this._uid(); dup.title += ' (Copy)'; dup.y += dup.h;
+        dup.id = this._uid(); dup.title += ' (Copy)';
+        const pos = CanvasManager.findNextSlot(page.widgets, dup.w, dup.h);
+        dup.x = pos.x; dup.y = pos.y;
         page.widgets.push(dup);
         this.saveState(); this._renderPage();
         this.toast('Widget duplicated.','success');
@@ -1264,6 +1267,58 @@ const App = {
     modelHeader?.addEventListener('click', () => modelHeader.classList.toggle('collapsed'));
 
     /* Visualizations panel */
+    const runAutoDashboard = (sourceId = null, { onlyIfEmpty = false } = {}) => {
+      const sid = sourceId || document.getElementById('viz-ds-select')?.value || this.state.activeSourceId;
+      const src = sid ? DataManager.getSource(sid) : null;
+      if (!src || !Array.isArray(src.data) || !src.data.length) {
+        if (!onlyIfEmpty) this.toast('Load or select a data source first.', 'error');
+        return;
+      }
+      const curPage = this.getCurrentPage();
+      if (onlyIfEmpty && curPage && Array.isArray(curPage.widgets) && curPage.widgets.length > 0) {
+        return;
+      }
+      const targetPage = (!onlyIfEmpty && curPage && Array.isArray(curPage.widgets) && curPage.widgets.length > 0)
+        ? (() => {
+            const np = this._addPage(false);
+            np.name = `✨ ${src.name}`.slice(0, 28);
+            return np;
+          })()
+        : (curPage || this._addPage(false));
+      if (!Array.isArray(targetPage.widgets)) targetPage.widgets = [];
+      const plan = InsightsEngine.buildAutoDashboard(sid);
+      plan.widgets.forEach(w => {
+        targetPage.widgets.push({
+          id: this._uid(),
+          type: w.type,
+          title: w.title,
+          x: w.x,
+          y: w.y,
+          w: w.w,
+          h: w.h,
+          ...(w.annotation ? { annotation: w.annotation } : {}),
+          config: w.config
+        });
+      });
+      this.state.activeSourceId = sid;
+      this.saveState();
+      this._renderTabs();
+      this._renderPage();
+      this._renderSidebar();
+      Logger.action('Auto-dashboard generated', { sourceId: sid, widgets: plan.widgets.length });
+      this.toast(`✨ Auto-analyzed "${src.name}" & generated ${plan.widgets.length} charts!`, 'success');
+    };
+    document.getElementById('auto-dashboard-btn')?.addEventListener('click', () => runAutoDashboard(null, { onlyIfEmpty: false }));
+    document.getElementById('insights-auto-build-btn')?.addEventListener('click', () => {
+      this.closeModal('insights-modal');
+      runAutoDashboard(null, { onlyIfEmpty: false });
+    });
+    window.addEventListener('ds:auto-analyze-source', e => {
+      const autoCheck = document.getElementById('auto-build-on-import');
+      if (autoCheck && !autoCheck.checked) return;
+      runAutoDashboard(e.detail?.sourceId || null, { onlyIfEmpty: true });
+    });
+
     const vizDs = document.getElementById('viz-ds-select');
     vizDs?.addEventListener('change', () => {
       if (vizDs.value) this.state.activeSourceId = vizDs.value;

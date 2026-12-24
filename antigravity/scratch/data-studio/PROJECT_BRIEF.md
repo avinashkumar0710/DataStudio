@@ -83,5 +83,5 @@ No `npm install` is needed — all runtime dependencies are loaded via CDN in `i
 - **Phase 3 — Server + collaboration:** backend persistence, publishing, workspaces, export (PDF/PNG/PPTX/Excel), embed links, comments.
 - **Phase 4 — Enterprise + governance:** RLS, auth, audit logs, secrets vault, forecasting, mobile layout optimizer, monitoring.
 
-## Security note (from audit)
-`server.js` currently binds to all interfaces with open CORS and has a path-traversal risk. Phase 4 / hardening (SEC-1) will bind to `127.0.0.1`, restrict CORS, sanitize paths, and move API/AI keys into a secrets vault instead of shared state.
+## Security note (current status)
+`server.js` is now hardened (SEC-1..6): it binds to `127.0.0.1` by default, restricts CORS to `ALLOWED_ORIGIN`, blocks path traversal and `log/` / `data/` static access, enforces security headers + CSP + SRI, and supports an AES-GCM Secrets Vault, RS256 JWKS Google auth verification, and owner-gated `/api/audit` & `/api/rls`. See `COMPLETION_STATUS.md` and `README.md` for details.
