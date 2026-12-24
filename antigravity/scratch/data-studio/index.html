@@ -892,6 +892,7 @@
           <button class="model-tab" data-mtab="transforms">Transforms</button>
           <button class="model-tab" data-mtab="time">Time Intel</button>
           <button class="model-tab" data-mtab="rls">🛡️ RLS Roles</button>
+          <button class="model-tab" data-mtab="lineage">🔗 Lineage</button>
         </div>
 
         <!-- Relationships -->
@@ -957,6 +958,7 @@
             <button class="btn-primary" id="tf-add-step-btn">+ Add Step</button>
           </div>
           <div id="tf-step-params" class="tf-step-params"></div>
+          <div id="tf-steps-list" class="model-items" style="margin-top:8px;"></div>
           <div class="modal-actions">
             <button class="btn-secondary" id="tf-preview-btn">Preview</button>
             <button class="btn-primary" id="tf-create-btn">Create Dataset</button>
@@ -1019,6 +1021,12 @@
           </div>
           <div id="rls-server-status" class="model-hint" style="display:none"></div>
           <div id="rls-list" class="model-items"></div>
+        </div>
+
+        <!-- Data Lineage & Impact View -->
+        <div class="model-tab-content" id="mtab-lineage">
+          <div class="model-hint">Shows which widgets, measures, relationships, and hierarchies depend on each data source before modifying or deleting it.</div>
+          <div id="lineage-list" class="model-items"></div>
         </div>
       </div>
     </div>

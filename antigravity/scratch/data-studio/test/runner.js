@@ -1631,6 +1631,18 @@ asyncChecks.push(async () => {
     'RLSManager.applyOLS hides restricted columns when an OLS role is active'
   );
 
+  // Option 1: Transform step reorder/delete UI, Data Lineage tab, and widget SQLite pushdown toggle
+  const appMeasuresSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'app-measures.js'), 'utf8');
+  const appVisualsSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'app-visuals.js'), 'utf8');
+  const canvasSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'canvas.js'), 'utf8');
+  assert(
+    ['data-mtab="lineage"', 'id="mtab-lineage"', 'id="lineage-list"', 'id="tf-steps-list"'].every(m => indexHtml.includes(m)) &&
+    ['data-tf-up', 'data-tf-down', 'data-tf-del'].every(m => appMeasuresSrc.includes(m)) &&
+    appVisualsSrc.includes('usePushdown') &&
+    canvasSrc.includes('DataManager.queryPushdown'),
+    'Option 1 wires Lineage tab, Transform step reorder/delete controls, and widget SQLite pushdown toggle'
+  );
+
   console.log('\n==============================================');
   console.log(`📊 TEST RESULTS: ${passed} Passed, ${failed} Failed`);
   console.log('==============================================');

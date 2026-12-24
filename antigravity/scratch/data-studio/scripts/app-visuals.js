@@ -253,6 +253,7 @@ Object.assign(App, {
     const drillThroughPageId = g('drillThroughPageId');
     const rawForecast = g('forecastSteps');
     const forecastSteps = rawForecast ? Math.max(0, Math.min(24, Math.floor(Number(rawForecast) || 0))) : 0;
+    const usePushdown = Boolean(q('usePushdown')?.checked);
     return {
       dataSourceId: dsId,
       xField:    g('xField'),   yField:   g('yField'),
@@ -264,6 +265,7 @@ Object.assign(App, {
       conditionalFormatting,
       tooltipTemplate: tooltipTemplate || undefined,
       ...(forecastSteps > 0 ? { forecastSteps } : {}),
+      ...(usePushdown ? { usePushdown: true } : {}),
       ...(hierarchy ? { hierarchy } : {}),
       ...(drillThroughPageId ? { drillThroughPageId } : {}),
     };
@@ -321,6 +323,7 @@ Object.assign(App, {
       const rules = Array.isArray(saved.conditionalFormatting) ? JSON.stringify(saved.conditionalFormatting, null, 2) : '[]';
       html += `<div class="form-group"><label>Conditional Formatting (JSON)</label><textarea class="form-input" id="${idPrefix}-conditionalFormatting" rows="3" placeholder='[{"field":"Revenue","op":"greaterThan","value":600,"color":"#10b981"}]'>${this._esc(rules)}</textarea><small>Example: [{"field":"Revenue","op":"greaterThan","value":600,"color":"#10b981"}]</small></div>`;
       html += `<div class="form-group"><label>Tooltip Template</label><input class="form-input" id="${idPrefix}-tooltipTemplate" value="${this._esc(saved.tooltipTemplate || '{label}: {value}')}"><small>Use {label}, {value}, {series}</small></div>`;
+      html += `<div class="form-group"><label class="checkbox-row" style="font-size:0.78rem;color:var(--text-2);"><input type="checkbox" id="${idPrefix}-usePushdown" ${saved.usePushdown ? 'checked' : ''}><span>⚡ Use Server SQLite Pushdown (synced datasets)</span></label></div>`;
     }
     return (html || '<div class="sidebar-empty">No configuration needed</div>') + this._cardinalityHint(ct, src, saved, idPrefix);
   },

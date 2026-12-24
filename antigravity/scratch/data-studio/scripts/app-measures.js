@@ -235,6 +235,28 @@ Object.assign(App, {
           }).join('')
         : '<div class="sidebar-empty">No RLS roles defined yet.</div>';
     }
+
+    // Data Lineage & Impact View (#mtab-lineage)
+    const lineageList = document.getElementById('lineage-list');
+    if (lineageList) {
+      const sources = Object.values(DataManager.sources || {});
+      const allWidgets = (this.state?.pages || []).flatMap(p => (p.widgets || []).map(w => ({ ...w, pageName: p.name })));
+      lineageList.innerHTML = sources.length
+        ? sources.map(s => {
+            const wCount = allWidgets.filter(w => w.config?.dataSourceId === s.id).length;
+            const mCount = (ModelManager.measures || []).filter(m => m.table === s.name).length;
+            const rCount = (ModelManager.relationships || []).filter(r => r.from.table === s.name || r.to.table === s.name).length;
+            const hCount = (ModelManager.hierarchies || []).filter(h => (h.levels || []).some(l => l.table === s.name)).length;
+            return `
+              <div class="model-item">
+                <span class="model-item-text">
+                  <strong>${this._esc(s.name)}</strong> <span class="model-expr">(${s.rowCount} rows · ${(s.columns || []).length} cols)</span>
+                  <div class="model-expr">${wCount} widget(s) · ${mCount} measure(s) · ${rCount} relationship(s) · ${hCount} hierarchy(s)</div>
+                </span>
+              </div>`;
+          }).join('')
+        : '<div class="sidebar-empty">No data sources loaded yet.</div>';
+    }
   },
 
   _bindModelModal() {
@@ -496,6 +518,39 @@ Object.assign(App, {
     baseSel.addEventListener('change', renderParams);
     renderParams();
 
+    const stepsList = document.getElementById('tf-steps-list');
+    const renderSteps = () => {
+      if (!stepsList) return;
+      stepsList.innerHTML = steps.length
+        ? steps.map((st, idx) => `
+          <div class="model-item">
+            <span class="model-item-text"><strong>${idx + 1}. ${this._esc(st.op)}</strong> <span class="model-expr">${this._esc(JSON.stringify(st))}</span></span>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="model-item-del" data-tf-up="${idx}" title="Move step up">↑</button>
+              <button type="button" class="model-item-del" data-tf-down="${idx}" title="Move step down">↓</button>
+              <button type="button" class="model-item-del" data-tf-del="${idx}" title="Remove step">✕</button>
+            </div>
+          </div>`).join('')
+        : '<div class="sidebar-empty">No applied transform steps yet.</div>';
+    };
+    renderSteps();
+
+    stepsList?.addEventListener('click', e => {
+      const up = e.target.closest('[data-tf-up]');
+      const down = e.target.closest('[data-tf-down]');
+      const del = e.target.closest('[data-tf-del]');
+      if (up) {
+        const i = Number(up.dataset.tfUp);
+        if (i > 0) { const t = steps[i - 1]; steps[i - 1] = steps[i]; steps[i] = t; renderSteps(); }
+      } else if (down) {
+        const i = Number(down.dataset.tfDown);
+        if (i < steps.length - 1) { const t = steps[i + 1]; steps[i + 1] = steps[i]; steps[i] = t; renderSteps(); }
+      } else if (del) {
+        steps.splice(Number(del.dataset.tfDel), 1);
+        renderSteps();
+      }
+    });
+
     document.getElementById('tf-add-step-btn')?.addEventListener('click', () => {
       const op = opSel.value;
       const step = { op };
@@ -520,7 +575,7 @@ Object.assign(App, {
         step.name = g('tf-cname'); step.expression = g('tf-expr');
       }
       steps.push(step);
-      params.insertAdjacentHTML('beforeend', `<div class="model-item"><span class="model-item-text">${this._esc(op)} ${this._esc(JSON.stringify(step))}</span></div>`);
+      renderSteps();
     });
 
     document.getElementById('tf-preview-btn')?.addEventListener('click', () => {

@@ -95,6 +95,33 @@ const CanvasManager = {
 
     const src = DataManager.getSource(widget.config.dataSourceId);
     if (!src) { body.innerHTML = '<div class="widget-no-data"><span>🔌</span>No data source</div>'; return; }
+
+    // Optional Server SQLite Pushdown mode for large synced datasets
+    if (widget.config.usePushdown && typeof DataManager.queryPushdown === 'function') {
+      const valField = widget.config.yField || widget.config.valueField || '';
+      const canPush = valField && !String(valField).startsWith('measure:') && widget.config.xField;
+      if (canPush) {
+        DataManager.queryPushdown(widget.config.dataSourceId, {
+          filters,
+          groupBy: widget.config.xField,
+          valueField: valField,
+          aggFn: widget.config.aggFn || 'sum'
+        }).then(res => {
+          const rows = (res && res.ok && Array.isArray(res.rows) && res.rows.length)
+            ? res.rows
+            : DataManager.applyFilters(src.data, filters, widget.config.dataSourceId);
+          if (!rows.length) { body.innerHTML = '<div class="widget-no-data"><span>📭</span>No data after filters</div>'; return; }
+          ChartEngine.render(`canvas-${widget.id}`, widget, rows);
+          this._appendAnnotationBanner(body, widget);
+        }).catch(() => {
+          const fallback = DataManager.applyFilters(src.data, filters, widget.config.dataSourceId);
+          ChartEngine.render(`canvas-${widget.id}`, widget, fallback);
+          this._appendAnnotationBanner(body, widget);
+        });
+        return;
+      }
+    }
+
     const filtered = DataManager.applyFilters(src.data, filters, widget.config.dataSourceId);
     if (!filtered.length) { body.innerHTML = '<div class="widget-no-data"><span>📭</span>No data after filters</div>'; return; }
 
