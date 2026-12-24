@@ -81,14 +81,17 @@ const InsightsEngine = {
       return [];
     }
     const { data, columns, types = {}, id: sourceId, name: sourceName = 'Dataset' } = src;
-    const total = data.length;
-    const isRateName = c => /(rate|pct|percent|ratio|margin|score|rating|satisfaction|growth|avg|average|expectancy|yield|price)/i.test(c);
+    const sampleStep = data.length > 50000 ? Math.ceil(data.length / 50000) : 1;
+    const sampleRows = sampleStep > 1 ? data.filter((_, i) => i % sampleStep === 0) : data;
+    const total = sampleRows.length;
+    const isRateName = c => /(rate|pct|percent|ratio|margin|score|rating|satisfaction|growth|avg|average|expectancy|yield|price|delay|air_time|duration|latency)/i.test(c);
     const isTimeName = c => /^(date|month|quarter|week|day|time|period|timestamp|year)$/i.test(c) || /date$|month$|quarter$|period$/i.test(c);
-    const isIdName = c => /(^id$|_id$|id$|num$|index|code|zip|postal|year$|monthnum)/i.test(c);
+    const isIdName = c => /(^id$|_id$|id$|num$|index|code|zip|postal|phone|^flight$|^dep_time$|^arr_time$|^sched_dep_time$|^sched_arr_time$|^time$|^hour$|^minute$|^day$|^month$|year$|monthnum)/i.test(c);
     const metricPriorityScore = c => {
       const lc = String(c).toLowerCase();
       if (/revenue|sales|income|turnover|gdp/.test(lc)) return 100;
       if (/profit|margin|ebit|net/.test(lc)) return 90;
+      if (/delay|distance|air_time|duration|latency/.test(lc)) return 85;
       if (/amount|value|total|volume|units|qty|quantity|population|close/.test(lc)) return 80;
       if (/price|cost|spend|budget|satisfaction|score|rate/.test(lc)) return 70;
       return 10;
@@ -99,7 +102,7 @@ const InsightsEngine = {
       const seen = new Set();
       let nulls = 0;
       const numVals = [];
-      for (const row of data) {
+      for (const row of sampleRows) {
         const v = row[col];
         if (v === null || v === undefined || v === '') { nulls++; continue; }
         seen.add(String(v));
@@ -353,7 +356,9 @@ const InsightsEngine = {
     if (!src || !src.data || !src.data.length) {
       throw new Error('No data available to auto-analyze.');
     }
-    const analysis = this._builtinAnalysis(src);
+    const step = src.data.length > 50000 ? Math.ceil(src.data.length / 50000) : 1;
+    const analysisSrc = step > 1 ? { ...src, data: src.data.filter((_, i) => i % step === 0) } : src;
+    const analysis = this._builtinAnalysis(analysisSrc);
     const widgets = this.recommendWidgets(src);
     const summaryInsight = analysis.insights.find(i => /Trend|Correlation|Distribution/i.test(i.title)) || analysis.insights[0];
     if (widgets.length && summaryInsight) {

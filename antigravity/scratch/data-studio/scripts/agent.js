@@ -529,9 +529,19 @@ const AgentOrchestrator = {
       if (relRes.addedCount) actions.push(`Added ${relRes.addedCount} relationship(s).`);
     }
 
-    // Pick meaningful dimension & metric (skip index/ID/date-part columns)
-    const isMetaNum = (c) => /^(row_?index|index|idx|id|.*_id|year|month|day|hour|minute|flight|tailnum)$/i.test(String(c || '').trim());
-    const metricCol = profile.numCols.find(c => !isMetaNum(c)) || profile.numCols[0];
+    // Pick meaningful dimension & metric (skip index/ID/clock-time/date-part columns and rank business metrics)
+    const isMetaNum = (c) => /^(row_?index|index|idx|id|.*_id|year|month|day|hour|minute|flight|tailnum|zip|postal|phone|code|time|dep_time|arr_time|sched_dep_time|sched_arr_time)$/i.test(String(c || '').trim());
+    const scoreNum = (c) => {
+      const lc = String(c).toLowerCase();
+      if (/revenue|sales|income|turnover|gdp/.test(lc)) return 100;
+      if (/profit|margin|ebit|net/.test(lc)) return 90;
+      if (/delay|distance|air_time|duration|latency/.test(lc)) return 85;
+      if (/amount|value|total|volume|units|qty|quantity|population|close/.test(lc)) return 80;
+      if (/price|cost|spend|budget|satisfaction|score|rate/.test(lc)) return 70;
+      return 10;
+    };
+    const metricCandidates = profile.numCols.filter(c => !isMetaNum(c)).sort((a, b) => scoreNum(b) - scoreNum(a));
+    const metricCol = metricCandidates[0] || profile.numCols[0];
 
     // Step 5 (optional): Create and validate a DAX measure
     if (wantsMeasure && metricCol) {
