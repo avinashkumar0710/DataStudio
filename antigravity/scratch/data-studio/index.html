@@ -130,6 +130,10 @@
         </svg>
         <span class="btn-label">Chat</span>
       </button>
+      <button class="header-btn" id="agent-btn" title="Autonomous AI Agent (Plan → Tool → Verify)">
+        <span style="font-size:0.95rem;line-height:1;">🤖</span>
+        <span class="btn-label">Agent</span>
+      </button>
       <button class="header-btn" id="share-btn" title="Share Dashboard">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <circle cx="5" cy="10" r="2.5"/>
@@ -607,6 +611,33 @@
             <button class="chat-send-btn" id="chat-send-btn">Send</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Autonomous AI Agent Modal -->
+  <div class="modal-overlay" id="agent-modal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2><span class="ai-badge">🤖 Agent</span> Autonomous BI Agent</h2>
+        <span id="agent-mode-badge" class="ai-badge" style="margin-left:auto;margin-right:10px;font-size:0.7rem;">Local Autonomous Mode</span>
+        <button class="modal-close" data-close="agent-modal">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="model-hint">Give a high-level goal. The agent runs a multi-step <strong>Plan → Tool → Observe → Verify/Self-Correct</strong> loop over your real DataStudio datasets, transforms, DAX model, and dashboard canvas.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="btn-secondary" style="font-size:0.74rem;padding:4px 9px;" data-agent-goal="Analyze active data, build executive dashboard with KPIs and narrative, and verify charts">📊 Analyze &amp; Build Dashboard</button>
+          <button type="button" class="btn-secondary" style="font-size:0.74rem;padding:4px 9px;" data-agent-goal="Clean duplicates and missing values, auto-detect relationships, and verify">🧹 Clean &amp; Link Model</button>
+          <button type="button" class="btn-secondary" style="font-size:0.74rem;padding:4px 9px;" data-agent-goal="Create KPI measure, find top segment &amp; outliers, and add narrative summary">📐 Create Measure &amp; Summary</button>
+        </div>
+        <div class="model-form-row" style="align-items:stretch;">
+          <textarea class="form-input" id="agent-goal-input" rows="2" placeholder="e.g. Clean duplicates, create a total revenue measure, build a breakdown chart, and verify every widget..."></textarea>
+          <button class="btn-primary" id="agent-run-btn" style="white-space:nowrap;">▶ Run Agent</button>
+          <button class="btn-secondary" id="agent-stop-btn" style="display:none;white-space:nowrap;">■ Stop</button>
+        </div>
+        <div id="agent-summary" class="model-hint" style="display:none;padding:9px 12px;border-radius:8px;background:rgba(0,212,170,0.09);border:1px solid rgba(0,212,170,0.35);color:var(--text-1);"></div>
+        <div style="font-size:0.76rem;font-weight:600;color:var(--text-2);">Live Execution Trace</div>
+        <div id="agent-trace" class="model-items" style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
       </div>
     </div>
   </div>
@@ -1327,6 +1358,7 @@
   <script src="scripts/charts.js"></script>
   <script src="scripts/canvas.js"></script>
   <script src="scripts/insights.js"></script>
+  <script src="scripts/agent.js"></script>
   <script src="scripts/export.js"></script>
   <script src="scripts/vault.js"></script>
   <script src="scripts/auth.js"></script>

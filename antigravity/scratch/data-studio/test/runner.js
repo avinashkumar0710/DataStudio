@@ -1643,6 +1643,61 @@ asyncChecks.push(async () => {
     'Option 1 wires Lineage tab, Transform step reorder/delete controls, and widget SQLite pushdown toggle'
   );
 
+  // Agentic BI Orchestrator
+  console.log('\n🤖 Testing AgentOrchestrator (Agentic BI)...');
+  global.TransformEngine = TransformEngine;
+  global.ModelManager = ModelManager;
+  global.ChartEngine = ChartEngine;
+  global.CanvasManager = CanvasManager;
+  const AgentOrchestrator = require('../scripts/agent.js');
+  assert(
+    ['id="agent-btn"', 'id="agent-modal"', 'id="agent-goal-input"', 'id="agent-run-btn"', 'id="agent-trace"', 'scripts/agent.js']
+      .every(m => indexHtml.includes(m)),
+    'index.html wires Agent button, modal, trace container, and scripts/agent.js'
+  );
+  DataManager.addSource('agent_ds', 'AgentSales', [
+    { Region: 'North', Revenue: 100 },
+    { Region: 'North', Revenue: 100 },
+    { Region: 'South', Revenue: 250 },
+  ]);
+  global.App = { state: { activeSourceId: 'agent_ds', pages: [{ id: 'p_ag', name: 'Agent', widgets: [], filters: [], crossFilters: [] }], currentPageId: 'p_ag', settings: {} } };
+  const localTrace = [];
+  const localAgentRes = await AgentOrchestrator.run('clean duplicates, create KPI measure, analyze and verify', {
+    forceLocal: true,
+    onStep: (e) => localTrace.push(e)
+  });
+  assert(
+    localAgentRes.ok && localAgentRes.mode === 'local' &&
+    localTrace.some(t => t.phase === 'plan') &&
+    localTrace.some(t => t.title.includes('profile_data')) &&
+    localTrace.some(t => t.title.includes('dedupe')) &&
+    localTrace.some(t => t.phase === 'verify') &&
+    localTrace.some(t => t.phase === 'final') &&
+    DataManager.getSource('agent_ds').data.length === 2,
+    'AgentOrchestrator local autonomous loop profiles, deduplicates, measures, adds widgets, and verifies'
+  );
+  // LLM tool-calling loop (mocked fetch: step 1 tool_call -> step 2 final)
+  const origAgentFetch = global.fetch;
+  let llmCallCount = 0;
+  try {
+    global.fetch = async () => {
+      llmCallCount++;
+      const payload = llmCallCount === 1
+        ? '{"thought":"Check sources first","tool":"list_sources","args":{}}'
+        : '{"thought":"Done","final":"Verified loaded datasets."}';
+      return { ok: true, async json() { return { choices: [{ message: { content: payload } }] }; } };
+    };
+    const llmAgentRes = await AgentOrchestrator.run('list datasets', { apiKey: 'test-key', provider: 'openai' });
+    assert(
+      llmAgentRes.ok && llmAgentRes.mode === 'llm' && llmCallCount === 2 &&
+      llmAgentRes.trace.some(t => t.phase === 'tool_call' && t.title.includes('list_sources')) &&
+      llmAgentRes.summary.includes('Verified loaded datasets.'),
+      'AgentOrchestrator LLM loop executes tool calls, feeds observations back, and terminates on final'
+    );
+  } finally {
+    global.fetch = origAgentFetch;
+  }
+
   console.log('\n==============================================');
   console.log(`📊 TEST RESULTS: ${passed} Passed, ${failed} Failed`);
   console.log('==============================================');
