@@ -48,6 +48,7 @@ const DATASETS_STORE_PATH = path.join(DATA_DIR, 'datasets.json');
 const SUBSCRIPTIONS_STORE_PATH = path.join(DATA_DIR, 'subscriptions.json');
 const USAGE_STORE_PATH = path.join(DATA_DIR, 'usage-metrics.json');
 const SNAPSHOTS_DIR = path.join(DATA_DIR, 'snapshots');
+const DATA_SQLITE_PATH = path.join(DATA_DIR, 'datastudio-engine.sqlite');
 const WORKSPACES = new Map();
 const EPHEMERAL_REPORT_SECRET = crypto.randomBytes(32).toString('hex');
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
@@ -575,6 +576,170 @@ function saveDatasetsStore() {
     return true;
   } catch (e) {
     return false;
+  }
+}
+
+function sqliteTableName(datasetId) {
+  const safe = String(datasetId || 'ds').replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 40);
+  const hash = crypto.createHash('sha1').update(String(datasetId || 'ds')).digest('hex').slice(0, 8);
+  return `ds_${safe}_${hash}`;
+}
+
+function quoteSqliteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+function syncDatasetToSqlite(record) {
+  if (!record || !record.id || !Array.isArray(record.rows)) return false;
+  let db = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const cols = Array.isArray(record.columns) && record.columns.length
+      ? record.columns.map(String)
+      : (record.rows[0] ? Object.keys(record.rows[0]) : []);
+    if (!cols.length) return false;
+
+    const tbl = sqliteTableName(record.id);
+    const colTypes = cols.map(col => {
+      const sample = record.rows.slice(0, 50).map(r => r && r[col]).filter(v => v !== null && v !== undefined && v !== '');
+      const allNum = sample.length > 0 && sample.every(v => typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v))));
+      return allNum ? 'REAL' : 'TEXT';
+    });
+
+    db = new DatabaseSync(DATA_SQLITE_PATH);
+    db.exec(`DROP TABLE IF EXISTS ${quoteSqliteIdent(tbl)}`);
+    db.exec(`CREATE TABLE ${quoteSqliteIdent(tbl)} (${cols.map((c, i) => `${quoteSqliteIdent(c)} ${colTypes[i]}`).join(', ')})`);
+
+    const insertSql = `INSERT INTO ${quoteSqliteIdent(tbl)} (${cols.map(quoteSqliteIdent).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`;
+    const stmt = db.prepare(insertSql);
+    db.exec('BEGIN');
+    try {
+      for (const row of record.rows) {
+        const values = cols.map((c, i) => {
+          const v = row ? row[c] : null;
+          if (v === undefined || v === null || v === '') return null;
+          if (colTypes[i] === 'REAL') {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : null;
+          }
+          return String(v);
+        });
+        stmt.run(...values);
+      }
+      db.exec('COMMIT');
+    } catch (innerErr) {
+      try { db.exec('ROLLBACK'); } catch (e) {}
+      throw innerErr;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  } finally {
+    if (db) { try { db.close(); } catch (e) {} }
+  }
+}
+
+function buildSqliteClause(rule, validCols, params) {
+  if (!rule || !rule.field || !validCols.has(rule.field)) return null;
+  const colIdent = quoteSqliteIdent(rule.field);
+  const op = String(rule.op || rule.operator || 'equals').toLowerCase();
+  const target = rule.value;
+  switch (op) {
+    case 'equals':
+    case 'equal':
+      params.push(String(target ?? '').toLowerCase());
+      return `LOWER(CAST(${colIdent} AS TEXT)) = ?`;
+    case 'not_equals':
+    case 'notequals':
+      params.push(String(target ?? '').toLowerCase());
+      return `LOWER(CAST(${colIdent} AS TEXT)) != ?`;
+    case 'contains':
+      params.push(`%${String(target ?? '').toLowerCase()}%`);
+      return `LOWER(CAST(${colIdent} AS TEXT)) LIKE ?`;
+    case 'gt':
+      params.push(Number(target));
+      return `CAST(${colIdent} AS REAL) > ?`;
+    case 'gte':
+      params.push(Number(target));
+      return `CAST(${colIdent} AS REAL) >= ?`;
+    case 'lt':
+      params.push(Number(target));
+      return `CAST(${colIdent} AS REAL) < ?`;
+    case 'lte':
+      params.push(Number(target));
+      return `CAST(${colIdent} AS REAL) <= ?`;
+    default:
+      return null;
+  }
+}
+
+function queryDatasetSqlite(ds, { user = null, filters = [], groupBy = '', valueField = '', aggFn = 'sum', limit = 5000 } = {}) {
+  if (!ds || !ds.id || !Array.isArray(ds.columns) || !ds.columns.length) return null;
+  const tbl = sqliteTableName(ds.id);
+  const validCols = new Set(ds.columns);
+  let db = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    if (!fs.existsSync(DATA_SQLITE_PATH)) {
+      if (!syncDatasetToSqlite(ds)) return null;
+    }
+    db = new DatabaseSync(DATA_SQLITE_PATH, { readOnly: true });
+    const exists = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name = ?`).get(tbl);
+    if (!exists) {
+      db.close(); db = null;
+      if (!syncDatasetToSqlite(ds)) return null;
+      db = new DatabaseSync(DATA_SQLITE_PATH, { readOnly: true });
+    }
+
+    const effectiveRole = normalizeUserRole(user && user.role);
+    const rlsRules = Array.from(POLICY_RULES.values()).filter(rule => {
+      if (!rule || !rule.enabled) return false;
+      if (rule.role && rule.role !== '*' && rule.role !== effectiveRole) return false;
+      if (rule.source && rule.source !== '*' && String(rule.source) !== String(ds.id)) return false;
+      return true;
+    });
+
+    // If any RLS rule enforces tenant matching, fall back to JS check so requireTenantAccess stays exact
+    if (rlsRules.some(r => r.tenant && r.tenant !== '*')) return null;
+
+    const rlsParams = [];
+    const rlsClauses = rlsRules.map(r => buildSqliteClause(r, validCols, rlsParams)).filter(Boolean);
+    const rlsWhere = rlsClauses.length ? ` WHERE ${rlsClauses.join(' AND ')}` : '';
+    const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM ${quoteSqliteIdent(tbl)}${rlsWhere}`).get(...rlsParams);
+    const totalAfterRls = Number(countRow?.cnt ?? 0);
+
+    const allParams = [...rlsParams];
+    const allClauses = [...rlsClauses];
+    if (Array.isArray(filters)) {
+      for (const f of filters) {
+        const clause = buildSqliteClause(f, validCols, allParams);
+        if (clause) allClauses.push(clause);
+      }
+    }
+    const whereSql = allClauses.length ? ` WHERE ${allClauses.join(' AND ')}` : '';
+    const safeLimit = Math.max(1, Math.min(5000, Number(limit) || 5000));
+
+    let rows;
+    if (groupBy && validCols.has(groupBy)) {
+      const grpCol = quoteSqliteIdent(groupBy);
+      const metricName = valueField && validCols.has(valueField) ? valueField : ds.columns[0];
+      const valCol = quoteSqliteIdent(metricName);
+      const fnMap = { sum: 'SUM', avg: 'AVG', count: 'COUNT', min: 'MIN', max: 'MAX' };
+      const sqlFn = fnMap[String(aggFn || 'sum').toLowerCase()] || 'SUM';
+      const aggExpr = sqlFn === 'COUNT' ? `COUNT(*)` : `ROUND(COALESCE(${sqlFn}(CAST(${valCol} AS REAL)), 0), 4)`;
+      const sql = `SELECT COALESCE(CAST(${grpCol} AS TEXT), '(blank)') AS ${quoteSqliteIdent(groupBy)}, ${aggExpr} AS ${quoteSqliteIdent(metricName)} FROM ${quoteSqliteIdent(tbl)}${whereSql} GROUP BY ${grpCol} LIMIT ?`;
+      rows = db.prepare(sql).all(...allParams, safeLimit);
+    } else {
+      const sql = `SELECT * FROM ${quoteSqliteIdent(tbl)}${whereSql} LIMIT ?`;
+      rows = db.prepare(sql).all(...allParams, safeLimit);
+    }
+    const columns = rows.length ? Object.keys(rows[0]) : ds.columns;
+    return { totalAfterRls, rowCount: rows.length, columns, rows, engine: 'sqlite-pushdown' };
+  } catch (e) {
+    return null;
+  } finally {
+    if (db) { try { db.close(); } catch (e) {} }
   }
 }
 
@@ -1642,6 +1807,7 @@ const server = http.createServer((req, res) => {
         };
         DATASETS.set(id, record);
         saveDatasetsStore();
+        syncDatasetToSqlite(record);
         sendJson(res, 200, { ok: true, dataset: { id: record.id, name: record.name, rowCount: rows.length, columns } });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: 'invalid dataset payload' });
@@ -1680,18 +1846,25 @@ const server = http.createServer((req, res) => {
       }
       try {
         const payload = result && result.body ? JSON.parse(result.body) : {};
-        const rlsRows = applyServerRLS(ds.rows, { user: sessionUser, sourceId: datasetId });
         const limit = Math.max(1, Math.min(5000, Number(payload.limit) || 5000));
-        const queried = queryDatasetRows(rlsRows, {
-          filters: Array.isArray(payload.filters) ? payload.filters : [],
-          groupBy: payload.groupBy || '',
-          valueField: payload.valueField || '',
-          aggFn: payload.aggFn || 'sum'
-        });
+        const filters = Array.isArray(payload.filters) ? payload.filters : [];
+        const groupBy = payload.groupBy || '';
+        const valueField = payload.valueField || '';
+        const aggFn = payload.aggFn || 'sum';
+
+        const pushed = queryDatasetSqlite(ds, { user: sessionUser, filters, groupBy, valueField, aggFn, limit });
+        if (pushed) {
+          recordUsage('datasetQueries');
+          sendJson(res, 200, { ok: true, id: datasetId, ...pushed });
+          return;
+        }
+
+        const rlsRows = applyServerRLS(ds.rows, { user: sessionUser, sourceId: datasetId });
+        const queried = queryDatasetRows(rlsRows, { filters, groupBy, valueField, aggFn });
         const sliced = queried.slice(0, limit);
         const cols = sliced.length ? Object.keys(sliced[0]) : (ds.columns || []);
         recordUsage('datasetQueries');
-        sendJson(res, 200, { ok: true, id: datasetId, totalAfterRls: rlsRows.length, rowCount: sliced.length, columns: cols, rows: sliced });
+        sendJson(res, 200, { ok: true, id: datasetId, totalAfterRls: rlsRows.length, rowCount: sliced.length, columns: cols, rows: sliced, engine: 'js-fallback' });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: 'invalid dataset query payload' });
       }
@@ -2426,6 +2599,8 @@ module.exports = {
   isSafeExternalHttpUrl,
   executeDbQuery,
   queryDatasetRows,
+  syncDatasetToSqlite,
+  queryDatasetSqlite,
   recordUsage,
   readAuditTrail,
   createWorkspaceRecord,

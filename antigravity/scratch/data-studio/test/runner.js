@@ -1532,6 +1532,105 @@ asyncChecks.push(async () => {
     'index.html exposes Auto-Analyze & Build Charts button, Insights auto-build action, and auto-build-on-import toggle'
   );
 
+  console.log('\n🏆 Testing Power BI gap-closing features (Steps 1–3)...');
+  // Step 1: Undo/Redo, ER diagram, Date Range slicer filter, Smart Narrative visual
+  const chartsSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'charts.js'), 'utf8');
+  assert(
+    ['id="undo-btn"', 'id="redo-btn"', 'id="rel-diagram-wrap"'].every(m => indexHtml.includes(m)) &&
+    chartsSrc.includes("id:'dateslicer'") &&
+    chartsSrc.includes("id:'narrative'"),
+    'Step 1 UI controls (undo/redo, ER diagram) and visual types (dateslicer, narrative) are registered'
+  );
+  const dateRows = [
+    { Date: '2026-01-05', Amount: 10 },
+    { Date: '2026-02-10', Amount: 20 },
+    { Date: '2026-03-15', Amount: 30 },
+  ];
+  const dateFiltered = DataManager.applyFilters(dateRows, [{ column: 'Date', op: 'between_dates', value: '2026-02-01|2026-02-28' }]);
+  assert(dateFiltered.length === 1 && dateFiltered[0].Amount === 20, 'DataManager.applyFilters supports between_dates range slicer');
+
+  // Step 2: SQLite query pushdown engine
+  const pushDs = {
+    id: 'test_pushdown_ds',
+    name: 'Pushdown Test',
+    columns: ['Region', 'Revenue'],
+    rows: [
+      { Region: 'North', Revenue: 100 },
+      { Region: 'North', Revenue: 50 },
+      { Region: 'South', Revenue: 200 },
+    ]
+  };
+  const syncedOk = serverModule.syncDatasetToSqlite(pushDs);
+  const pushedOut = serverModule.queryDatasetSqlite(pushDs, {
+    user: { role: 'owner' },
+    groupBy: 'Region',
+    valueField: 'Revenue',
+    aggFn: 'sum'
+  });
+  assert(
+    syncedOk && pushedOut && pushedOut.engine === 'sqlite-pushdown' &&
+    pushedOut.rows.length === 2 &&
+    pushedOut.rows.find(r => r.Region === 'North')?.Revenue === 150 &&
+    pushedOut.rows.find(r => r.Region === 'South')?.Revenue === 200,
+    'server SQLite query pushdown executes GROUP BY SUM aggregations directly in SQLite'
+  );
+
+  // Step 3: Deeper DAX (VAR...RETURN, CALCULATE, ALL, FILTER, SUMX, AVERAGEX, RANKX)
+  DataManager.addSource('dax_sales', 'DaxSales', [
+    { Region: 'North', Units: 2, Price: 50 },
+    { Region: 'North', Units: 3, Price: 100 },
+    { Region: 'South', Units: 4, Price: 25 },
+  ]);
+  ModelManager.syncFromDataManager();
+  ModelManager.measures = [];
+  ModelManager.addMeasure('VarTest', 'DaxSales', 'VAR a = SUM(Units) VAR b = 10 RETURN a * b');
+  ModelManager.addMeasure('SumXTest', 'DaxSales', 'SUMX(DaxSales, Units * Price)');
+  ModelManager.addMeasure('AvgXTest', 'DaxSales', 'AVERAGEX(DaxSales, Units * Price)');
+  ModelManager.addMeasure('CalcNorth', 'DaxSales', 'CALCULATE(SUM(Units), Region = "North")');
+  ModelManager.addMeasure('CalcAll', 'DaxSales', 'CALCULATE(SUM(Units), ALL(Region))');
+  ModelManager.addMeasure('FilterSum', 'DaxSales', 'CALCULATE(SUM(Units), FILTER(DaxSales, Price >= 50))');
+  assert(
+    ModelManager.evaluateMeasure('VarTest') === 90 &&
+    ModelManager.evaluateMeasure('SumXTest') === 500 &&
+    Math.abs(ModelManager.evaluateMeasure('AvgXTest') - (500 / 3)) < 0.001 &&
+    ModelManager.evaluateMeasure('CalcNorth') === 5 &&
+    ModelManager.evaluateMeasure('CalcAll', [{ table: 'DaxSales', column: 'Region', values: ['North'] }]) === 9 &&
+    ModelManager.evaluateMeasure('FilterSum') === 5,
+    'MeasureEvaluator supports VAR...RETURN, SUMX, AVERAGEX, CALCULATE, ALL, and FILTER'
+  );
+
+  // Step 4: Polish, Text widget, Pushdown helper, Auto-Detect Relationships & OLS
+  assert(
+    chartsSrc.includes("id:'text'") &&
+    indexHtml.includes('id="rel-autodetect-btn"') &&
+    indexHtml.includes('id="rls-hidden-cols"') &&
+    typeof DataManager.queryPushdown === 'function',
+    'Text/Banner widget, Auto-Detect button, OLS hidden cols input, and DataManager.queryPushdown are wired'
+  );
+  DataManager.addSource('rel_orders', 'Orders', [
+    { OrderID: 1, ProductID: 'P1', Qty: 2 },
+    { OrderID: 2, ProductID: 'P2', Qty: 5 },
+  ]);
+  DataManager.addSource('rel_products', 'Products', [
+    { ProductID: 'P1', Name: 'Widget' },
+    { ProductID: 'P2', Name: 'Gadget' },
+  ]);
+  ModelManager.relationships = [];
+  const autoRels = ModelManager.autoDetectRelationships();
+  assert(
+    autoRels.some(r => r.from.column === 'ProductID' && r.to.column === 'ProductID'),
+    'ModelManager.autoDetectRelationships detects shared key columns across tables'
+  );
+  const olsRole = RLSManager.createRole('NoCost', [], ['Cost']);
+  RLSManager.setActiveRole(olsRole.id);
+  const olsRows = DataManager.applyFilters([{ Region: 'North', Cost: 99, Revenue: 200 }], [], 'any');
+  RLSManager.setActiveRole(null);
+  RLSManager.deleteRole(olsRole.id);
+  assert(
+    olsRows.length === 1 && !('Cost' in olsRows[0]) && olsRows[0].Revenue === 200,
+    'RLSManager.applyOLS hides restricted columns when an OLS role is active'
+  );
+
   console.log('\n==============================================');
   console.log(`📊 TEST RESULTS: ${passed} Passed, ${failed} Failed`);
   console.log('==============================================');

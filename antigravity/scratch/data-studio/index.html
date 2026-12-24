@@ -106,6 +106,16 @@
         </svg>
         <span class="btn-label">Auto Arrange</span>
       </button>
+      <button class="header-btn icon-only" id="undo-btn" title="Undo (Ctrl+Z)" disabled>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7h9a4 4 0 0 1 0 8H9"/><path d="M7 4L4 7l3 3"/>
+        </svg>
+      </button>
+      <button class="header-btn icon-only" id="redo-btn" title="Redo (Ctrl+Y)" disabled>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 7H7a4 4 0 0 0 0 8h4"/><path d="M13 4l3 3-3 3"/>
+        </svg>
+      </button>
       <div class="header-separator"></div>
       <button class="header-btn" id="insights-btn" title="AI Insights">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -251,7 +261,7 @@
         <select class="viz-ds-select" id="viz-ds-select">
           <option value="">Select data source…</option>
         </select>
-        <button class="btn-primary" id="auto-dashboard-btn" style="width:100%;font-size:0.78rem;padding:7px 10px;" title="Auto-analyze active data source and generate charts">⚡ Auto-Analyze &amp; Build Charts</button>
+        <button class="btn-primary" id="auto-dashboard-btn" style="width:100%;font-size:0.74rem;padding:7px 8px;line-height:1.25;white-space:normal;text-align:center;" title="Auto-analyze active data source and generate charts">⚡ Auto-Analyze &amp; Build</button>
       </div>
       <div class="viz-list" id="viz-list"></div>
     </aside>
@@ -893,7 +903,9 @@
             <select class="form-input" id="rel-to-table"></select>
             <select class="form-input" id="rel-to-col"></select>
             <button class="btn-primary" id="rel-add-btn">+ Add</button>
+            <button class="btn-secondary" id="rel-autodetect-btn" title="Auto-detect matching columns between tables">✨ Auto-Detect</button>
           </div>
+          <div id="rel-diagram-wrap" style="margin-bottom:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-base);overflow:auto;min-height:140px;padding:8px;"></div>
           <div id="rel-list" class="model-items"></div>
         </div>
 
@@ -910,7 +922,7 @@
             </select>
             <button class="btn-primary" id="meas-add-btn">+ Add</button>
           </div>
-          <div class="model-hint">DAX-like: SUM, AVG, MIN, MAX, COUNT, COUNTROWS, DISTINCTCOUNT, DIVIDE(a,b), IF, AND, OR, NOT, + - * / ^</div>
+          <div class="model-hint">DAX-like: SUM, AVG, MIN, MAX, COUNT, COUNTROWS, DISTINCTCOUNT, DIVIDE(a,b), IF, AND, OR, NOT, CALCULATE, FILTER, ALL, SUMX, AVERAGEX, RANKX, VAR…RETURN</div>
           <div id="meas-list" class="model-items"></div>
         </div>
 
@@ -996,6 +1008,7 @@
               <option value="lte">&lt;= (lte)</option>
             </select>
             <input class="form-input" id="rls-value" placeholder="Value (e.g. West)">
+            <input class="form-input" id="rls-hidden-cols" placeholder="OLS hidden cols (comma-sep, optional)">
             <button class="btn-primary" id="rls-add-btn">+ Create Role</button>
           </div>
           <div class="model-hint">Client-side RLS filters dashboard views in this browser. Sync datasets and rules to the server below for server-enforced queries.</div>

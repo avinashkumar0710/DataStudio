@@ -80,6 +80,9 @@ const CanvasManager = {
     if (type === 'table') { this._renderTable(body, widget, filters); return; }
     if (type === 'gauge') { this._renderGauge(body, widget, filters); return; }
     if (type === 'slicer'){ this._renderSlicer(body, widget, filters); return; }
+    if (type === 'dateslicer') { this._renderDateSlicer(body, widget, filters); return; }
+    if (type === 'narrative')  { this._renderNarrative(body, widget, filters);  return; }
+    if (type === 'text')       { this._renderText(body, widget);                return; }
 
     // Chart types
     const wrap = document.createElement('div');
@@ -306,9 +309,15 @@ const CanvasManager = {
       .flatMap(cf => (cf.multi && typeof cf.value === 'string') ? cf.value.split('||') : [String(cf.value)]);
 
     const esc = s => App._esc(s);
+    const isSynced = Boolean(config.syncAcrossPages);
     body.innerHTML = `
       <div class="slicer-wrap">
-        <div class="slicer-search"><input class="slicer-search-input" placeholder="Search ${esc(field)}…"></div>
+        <div class="slicer-search" style="display:flex;gap:6px;align-items:center;">
+          <input class="slicer-search-input" placeholder="Search ${esc(field)}…" style="flex:1;">
+          <label title="Sync this slicer across all pages" style="display:flex;align-items:center;gap:3px;font-size:0.68rem;color:var(--text-3);white-space:nowrap;cursor:pointer;">
+            <input type="checkbox" class="slicer-sync-toggle" ${isSynced ? 'checked' : ''}>🔗
+          </label>
+        </div>
         <div class="slicer-list">
           ${values.map(v=>`
             <label class="slicer-item ${active.includes(String(v))?'active':''}">
@@ -320,16 +329,19 @@ const CanvasManager = {
     `;
 
     const list = body.querySelector('.slicer-list');
+    const syncToggle = body.querySelector('.slicer-sync-toggle');
     const apply = () => {
       const checked = [...list.querySelectorAll('.slicer-check:checked')].map(c => c.dataset.val);
-      const p = App.getCurrentPage();
-      if (!p.crossFilters) p.crossFilters = [];
-      // Remove existing slicer filters for this field, then add checked ones as OR-group
-      p.crossFilters = p.crossFilters.filter(cf => cf.field !== field || cf.slicer !== field);
-      if (checked.length) {
-        // Use a single cross-filter with multiple values (IN semantics)
-        p.crossFilters.push({ field, value: checked.join('||'), slicer: field, multi: true });
-      }
+      const synced = Boolean(syncToggle ? syncToggle.checked : config.syncAcrossPages);
+      config.syncAcrossPages = synced;
+      const targetPages = synced ? (App.state?.pages || []) : [App.getCurrentPage()].filter(Boolean);
+      targetPages.forEach(p => {
+        if (!p.crossFilters) p.crossFilters = [];
+        p.crossFilters = p.crossFilters.filter(cf => cf.field !== field || cf.slicer !== field);
+        if (checked.length) {
+          p.crossFilters.push({ field, value: checked.join('||'), slicer: field, multi: true, ...(synced ? { synced: true } : {}) });
+        }
+      });
       App.saveState();
       App._renderCrossFilterBar();
       // Re-render OTHER widgets (not this slicer) so the slicer's own checked
@@ -337,6 +349,7 @@ const CanvasManager = {
       App._renderOtherWidgets(widget.id);
     };
     list.querySelectorAll('.slicer-check').forEach(c => c.addEventListener('change', apply));
+    syncToggle?.addEventListener('change', apply);
 
     const search = body.querySelector('.slicer-search-input');
     search?.addEventListener('input', () => {
@@ -345,6 +358,103 @@ const CanvasManager = {
         const txt = it.querySelector('.slicer-val')?.textContent.toLowerCase() || '';
         it.style.display = txt.includes(q) ? '' : 'none';
       });
+    });
+  },
+
+  /* ── Date Range Slicer (From/To + quick presets) ── */
+  _renderDateSlicer(body, widget, filters) {
+    const { config } = widget;
+    const src = DataManager.getSource(config.dataSourceId);
+    if (!src) { body.innerHTML = '<div class="widget-no-data"><span>🔌</span>No data source</div>'; return; }
+    const field = config.xField;
+    if (!field) { body.innerHTML = '<div class="widget-no-data"><span>📅</span>Pick a date field</div>'; return; }
+
+    const page = App.getCurrentPage();
+    const existing = (page?.crossFilters || []).find(cf => cf.slicer === field && cf.operator === 'between_dates');
+    const [curFrom = '', curTo = ''] = existing && typeof existing.value === 'string' ? existing.value.split('|') : ['', ''];
+    const esc = s => App._esc(s);
+
+    body.innerHTML = `
+      <div class="slicer-wrap" style="display:flex;flex-direction:column;gap:8px;padding:4px;">
+        <div style="font-size:0.75rem;color:var(--text-3);font-weight:600;">${esc(field)} Range</div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <label style="font-size:0.7rem;color:var(--text-3);">From <input type="date" class="form-input ds-date-from" value="${esc(curFrom)}" style="margin-top:2px;padding:4px 6px;font-size:0.76rem;"></label>
+          <label style="font-size:0.7rem;color:var(--text-3);">To <input type="date" class="form-input ds-date-to" value="${esc(curTo)}" style="margin-top:2px;padding:4px 6px;font-size:0.76rem;"></label>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" data-preset="all" style="padding:3px 7px;font-size:0.7rem;">All</button>
+          <button type="button" class="btn-secondary" data-preset="30d" style="padding:3px 7px;font-size:0.7rem;">30d</button>
+          <button type="button" class="btn-secondary" data-preset="90d" style="padding:3px 7px;font-size:0.7rem;">90d</button>
+          <button type="button" class="btn-secondary" data-preset="ytd" style="padding:3px 7px;font-size:0.7rem;">YTD</button>
+        </div>
+      </div>
+    `;
+
+    const fromInp = body.querySelector('.ds-date-from');
+    const toInp = body.querySelector('.ds-date-to');
+    const applyRange = (f, t) => {
+      const p = App.getCurrentPage();
+      if (!p) return;
+      if (!p.crossFilters) p.crossFilters = [];
+      p.crossFilters = p.crossFilters.filter(cf => cf.slicer !== field || cf.operator !== 'between_dates');
+      if (f || t) {
+        p.crossFilters.push({ field, value: `${f || ''}|${t || ''}`, slicer: field, operator: 'between_dates' });
+      }
+      App.saveState();
+      App._renderCrossFilterBar();
+      App._renderOtherWidgets(widget.id);
+    };
+    fromInp?.addEventListener('change', () => applyRange(fromInp.value, toInp.value));
+    toInp?.addEventListener('change', () => applyRange(fromInp.value, toInp.value));
+
+    const fmtDate = d => d.toISOString().slice(0, 10);
+    body.querySelectorAll('[data-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.preset;
+        const today = new Date();
+        let f = '', t = '';
+        if (preset === '30d') { const d = new Date(today); d.setDate(d.getDate() - 30); f = fmtDate(d); t = fmtDate(today); }
+        else if (preset === '90d') { const d = new Date(today); d.setDate(d.getDate() - 90); f = fmtDate(d); t = fmtDate(today); }
+        else if (preset === 'ytd') { f = `${today.getFullYear()}-01-01`; t = fmtDate(today); }
+        if (fromInp) fromInp.value = f;
+        if (toInp) toInp.value = t;
+        applyRange(f, t);
+      });
+    });
+  },
+
+  /* ── Smart Narrative Visual (live cross-filtered summary) ── */
+  _renderNarrative(body, widget, filters) {
+    const { config } = widget;
+    const src = DataManager.getSource(config.dataSourceId);
+    if (!src) { body.innerHTML = '<div class="widget-no-data"><span>🔌</span>No data source</div>'; return; }
+    const rows = DataManager.applyFilters(src.data, filters, config.dataSourceId);
+    if (!rows.length) { body.innerHTML = '<div class="widget-no-data"><span>📭</span>No matching rows</div>'; return; }
+
+    const filteredSrc = { ...src, data: rows, rowCount: rows.length };
+    const IE = typeof InsightsEngine !== 'undefined' ? InsightsEngine : globalThis.InsightsEngine;
+    const analysis = IE && typeof IE._builtinAnalysis === 'function' ? IE._builtinAnalysis(filteredSrc) : { insights: [] };
+    const bullets = (analysis.insights || []).slice(0, 4).map(ins => {
+      const firstLine = String(ins.text || '').split('\n')[0];
+      return `<li style="margin-bottom:6px;line-height:1.45;"><strong>${App._esc(ins.title)}</strong>: ${App._esc(firstLine)}</li>`;
+    }).join('');
+    body.innerHTML = `
+      <div style="overflow:auto;height:100%;padding:4px 6px;font-size:0.78rem;color:var(--text-2);">
+        <div style="font-size:0.72rem;color:var(--accent);font-weight:700;margin-bottom:8px;">✨ LIVE SUMMARY · ${rows.length.toLocaleString()} ROW(S)</div>
+        <ul style="padding-left:16px;margin:0;">${bullets || '<li>Loaded data ready for analysis.</li>'}</ul>
+      </div>
+    `;
+  },
+
+  /* ── Text / Banner Widget (executive headers & notes) ── */
+  _renderText(body, widget) {
+    const cfg = widget.config || (widget.config = {});
+    const txt = String(cfg.text || 'Click here to add a dashboard heading, executive summary, or annotation…');
+    body.innerHTML = `<textarea class="form-input" style="width:100%;height:100%;resize:none;border:none;background:transparent;font-size:0.9rem;line-height:1.5;color:var(--text-1);padding:6px;" aria-label="Dashboard text widget">${App._esc(txt)}</textarea>`;
+    const area = body.querySelector('textarea');
+    area?.addEventListener('change', () => {
+      cfg.text = area.value;
+      App.saveState();
     });
   },
 

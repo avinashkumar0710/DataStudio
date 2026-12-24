@@ -51,6 +51,45 @@ const ModelManager = {
   },
   removeRelationship(id) { this.relationships = this.relationships.filter(r => r.id !== id); },
 
+  /* ── Auto-detect likely star-schema relationships between loaded tables ── */
+  autoDetectRelationships() {
+    this.syncFromDataManager();
+    const tableNames = Object.keys(this.tables);
+    const added = [];
+    for (let i = 0; i < tableNames.length; i++) {
+      for (let j = i + 1; j < tableNames.length; j++) {
+        const tA = this.tables[tableNames[i]];
+        const tB = this.tables[tableNames[j]];
+        const srcA = this.getSourceForTable(tA.name);
+        const srcB = this.getSourceForTable(tB.name);
+        if (!srcA || !srcB || !srcA.data.length || !srcB.data.length) continue;
+
+        for (const colA of tA.columns) {
+          const colB = tB.columns.find(c => c.toLowerCase() === colA.toLowerCase());
+          if (!colB) continue;
+          const already = this.relationships.some(r =>
+            (r.from.table === tA.name && r.from.column === colA && r.to.table === tB.name && r.to.column === colB) ||
+            (r.from.table === tB.name && r.from.column === colB && r.to.table === tA.name && r.to.column === colA)
+          );
+          if (already) continue;
+          // Prefer ID / Date / key columns or columns with >= 50% distinct value overlap
+          const isKeyName = /(id$|key$|code$|^date$|^month$|^region$|^product$|^country$)/i.test(colA);
+          const valsA = new Set(srcA.data.slice(0, 200).map(r => String(r[colA] ?? '')).filter(Boolean));
+          const valsB = new Set(srcB.data.slice(0, 200).map(r => String(r[colB] ?? '')).filter(Boolean));
+          if (valsA.size < 2 || valsB.size < 2) continue;
+          let overlap = 0;
+          valsA.forEach(v => { if (valsB.has(v)) overlap++; });
+          const ratio = overlap / Math.min(valsA.size, valsB.size);
+          if ((isKeyName && ratio >= 0.4) || ratio >= 0.7) {
+            added.push(this.addRelationship(tA.name, colA, tB.name, colB, 'one-to-many', 'both'));
+            break;
+          }
+        }
+      }
+    }
+    return added;
+  },
+
   /* â”€â”€ Measures â”€â”€ */
   addMeasure(name, table, expression, format = 'number') {
     const m = { id: this._uid(), name, table, expression: expression.trim(), format };
@@ -232,11 +271,13 @@ const ModelManager = {
    MeasureEvaluator â€” recursive-descent parser + evaluator
    â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 class MeasureEvaluator {
-  constructor(rows, baseTable, filterContext, model) {
+  constructor(rows, baseTable, filterContext, model, vars = null, rowScalarMode = false) {
     this.rows = rows;            // row-set for aggregations
     this.baseTable = baseTable;
     this.filterContext = filterContext;
     this.model = model;
+    this.vars = vars ? new Map(vars) : new Map();
+    this.rowScalarMode = Boolean(rowScalarMode);
     this.tokens = [];
     this.pos = 0;
   }
@@ -245,14 +286,189 @@ class MeasureEvaluator {
     this.expression = expr;
     this.tokens = this._scan(expr);
     this.pos = 0;
-    const v = this._parseExpr();
-    // Fail loudly on unconsumed input instead of silently returning a
-    // partial result (the scanner drops characters it does not recognise).
+    const v = this._parseStatement();
     if (this.pos < this.tokens.length) {
       const rest = this.tokens.slice(this.pos).map(t => t.value).join(' ');
       throw new Error('Unexpected trailing input: ' + rest);
     }
     return v;
+  }
+
+  /* Support DAX VAR name = expr ... RETURN expr */
+  _parseStatement() {
+    while (this._peek() && this._peek().type === 'word' && this._peek().value.toUpperCase() === 'VAR') {
+      this._next(); // consume VAR
+      const nameTok = this._next();
+      if (!nameTok || nameTok.type !== 'word') throw new Error('Expected variable name after VAR');
+      this._expect('=');
+      // Capture tokens until next top-level VAR or RETURN
+      const exprTokens = [];
+      let depth = 0;
+      while (this._peek()) {
+        const cur = this._peek();
+        if (cur.value === '(') depth++;
+        else if (cur.value === ')') depth--;
+        if (depth === 0 && cur.type === 'word' && ['VAR', 'RETURN'].includes(cur.value.toUpperCase())) break;
+        exprTokens.push(this._next());
+      }
+      const sub = new MeasureEvaluator(this.rows, this.baseTable, this.filterContext, this.model, this.vars, this.rowScalarMode);
+      const val = sub._evalTokenSlice(exprTokens);
+      this.vars.set(nameTok.value, val);
+    }
+    if (this._peek() && this._peek().type === 'word' && this._peek().value.toUpperCase() === 'RETURN') {
+      this._next();
+    }
+    return this._parseExpr();
+  }
+
+  _evalTokenSlice(slice) {
+    const prevTokens = this.tokens;
+    const prevPos = this.pos;
+    this.tokens = slice;
+    this.pos = 0;
+    try {
+      const v = this._parseStatement();
+      if (this.pos < this.tokens.length) {
+        const rest = this.tokens.slice(this.pos).map(t => t.value).join(' ');
+        throw new Error('Unexpected trailing input: ' + rest);
+      }
+      return v;
+    } finally {
+      this.tokens = prevTokens;
+      this.pos = prevPos;
+    }
+  }
+
+  _readArgSlices() {
+    const args = [];
+    let current = [];
+    let depth = 0;
+    while (this._peek()) {
+      const tok = this._peek();
+      if (tok.value === '(') { depth++; current.push(this._next()); continue; }
+      if (tok.value === ')') {
+        if (depth === 0) break;
+        depth--;
+        current.push(this._next());
+        continue;
+      }
+      if (tok.value === ',' && depth === 0) {
+        this._next();
+        args.push(current);
+        current = [];
+        continue;
+      }
+      current.push(this._next());
+    }
+    if (current.length) args.push(current);
+    this._expect(')');
+    return args;
+  }
+
+  _allTableRows(tableName) {
+    const src = this.model && this.model.getSourceForTable ? this.model.getSourceForTable(tableName || this.baseTable) : null;
+    return src && Array.isArray(src.data) ? src.data : this.rows;
+  }
+
+  _evalSpecialFn(upper, argSlices) {
+    if (upper === 'ALL') {
+      if (!argSlices.length) return this._allTableRows(this.baseTable);
+      const tok = argSlices[0][0];
+      if (tok && tok.type === 'word' && this.model.getTable && this.model.getTable(tok.value)) {
+        return this._allTableRows(tok.value);
+      }
+      return this._allTableRows(this.baseTable);
+    }
+
+    if (upper === 'FILTER') {
+      if (argSlices.length < 2) throw new Error('FILTER requires (table, condition)');
+      const srcRows = this._resolveRowsArg(argSlices[0]);
+      const condTokens = argSlices[1];
+      return srcRows.filter(row => {
+        const sub = new MeasureEvaluator([row], this.baseTable, this.filterContext, this.model, this.vars, true);
+        return Boolean(sub._evalTokenSlice(condTokens));
+      });
+    }
+
+    if (upper === 'SUMX' || upper === 'AVERAGEX') {
+      if (argSlices.length < 2) throw new Error(`${upper} requires (table, expression)`);
+      const srcRows = this._resolveRowsArg(argSlices[0]);
+      if (!srcRows.length) return 0;
+      const exprTokens = argSlices[1];
+      const vals = srcRows.map(row => {
+        const sub = new MeasureEvaluator([row], this.baseTable, this.filterContext, this.model, this.vars, true);
+        return Number(sub._evalTokenSlice(exprTokens));
+      }).filter(n => !Number.isNaN(n));
+      if (!vals.length) return 0;
+      const total = vals.reduce((a, b) => a + b, 0);
+      return upper === 'SUMX' ? total : total / vals.length;
+    }
+
+    if (upper === 'RANKX') {
+      if (argSlices.length < 2) throw new Error('RANKX requires (table, expression)');
+      const srcRows = this._resolveRowsArg(argSlices[0]);
+      if (!srcRows.length) return 0;
+      const exprTokens = argSlices[1];
+      const orderDesc = argSlices[2] ? Boolean(new MeasureEvaluator(this.rows, this.baseTable, this.filterContext, this.model, this.vars)._evalTokenSlice(argSlices[2])) : false;
+      const currentVal = Number(new MeasureEvaluator(this.rows, this.baseTable, this.filterContext, this.model, this.vars)._evalTokenSlice(exprTokens));
+      const allVals = srcRows.map(r => Number(new MeasureEvaluator([r], this.baseTable, this.filterContext, this.model, this.vars, true)._evalTokenSlice(exprTokens))).filter(n => !Number.isNaN(n));
+      allVals.sort((a, b) => orderDesc ? a - b : b - a);
+      const idx = allVals.findIndex(v => v <= currentVal && !orderDesc || v >= currentVal && orderDesc);
+      return idx >= 0 ? idx + 1 : allVals.length + 1;
+    }
+
+    if (upper === 'CALCULATE') {
+      if (!argSlices.length) throw new Error('CALCULATE requires an expression');
+      let nextCtx = this.filterContext.slice();
+      let explicitRows = null;
+      for (let i = 1; i < argSlices.length; i++) {
+        const fToks = argSlices[i];
+        if (!fToks.length) continue;
+        // ALL() or ALL(table) or ALL(column)
+        if (fToks[0].type === 'word' && fToks[0].value.toUpperCase() === 'ALL') {
+          if (fToks.length === 3) {
+            nextCtx = [];
+          } else if (fToks.length >= 4 && fToks[2].type === 'word') {
+            const target = fToks[2].value;
+            if (this.model.getTable && this.model.getTable(target)) {
+              nextCtx = nextCtx.filter(p => p.table !== target);
+            } else {
+              nextCtx = nextCtx.filter(p => p.column !== target);
+            }
+          }
+          continue;
+        }
+        // FILTER(...)
+        if (fToks[0].type === 'word' && fToks[0].value.toUpperCase() === 'FILTER') {
+          explicitRows = new MeasureEvaluator(this.rows, this.baseTable, nextCtx, this.model, this.vars)._evalTokenSlice(fToks);
+          continue;
+        }
+        // Simple predicate: Col = value / Col > value / etc.
+        if (fToks.length >= 3 && fToks[0].type === 'word' && ['=', '<>', '<', '>', '<=', '>='].includes(fToks[1].value)) {
+          const col = fToks[0].value;
+          const op = fToks[1].value;
+          const val = new MeasureEvaluator(this.rows, this.baseTable, nextCtx, this.model, this.vars)._evalTokenSlice(fToks.slice(2));
+          nextCtx = nextCtx.filter(p => !(p.table === this.baseTable && p.column === col));
+          nextCtx.push({ table: this.baseTable, column: col, op, value: val });
+        }
+      }
+      const rowsToUse = Array.isArray(explicitRows)
+        ? explicitRows
+        : this.model._rowsForTable(this.baseTable, nextCtx);
+      const sub = new MeasureEvaluator(rowsToUse, this.baseTable, nextCtx, this.model, this.vars, false);
+      return sub._evalTokenSlice(argSlices[0]);
+    }
+    throw new Error('Unknown special function: ' + upper);
+  }
+
+  _resolveRowsArg(slice) {
+    if (!slice || !slice.length) return this.rows;
+    if (slice.length === 1 && slice[0].type === 'word') {
+      const tbl = this.model.getTable && this.model.getTable(slice[0].value);
+      if (tbl) return this.model._rowsForTable(slice[0].value, this.filterContext);
+    }
+    const evaluated = new MeasureEvaluator(this.rows, this.baseTable, this.filterContext, this.model, this.vars)._evalTokenSlice(slice);
+    return Array.isArray(evaluated) ? evaluated : this.rows;
   }
 
   /**
@@ -396,8 +612,13 @@ class MeasureEvaluator {
       // function call?
       if (this._peek() && this._peek().value === '(') {
         this._next();
+        const upper = t.value.toUpperCase();
+        if (['CALCULATE', 'FILTER', 'ALL', 'SUMX', 'AVERAGEX', 'RANKX'].includes(upper)) {
+          const argSlices = this._readArgSlices();
+          return this._evalSpecialFn(upper, argSlices);
+        }
         const args = [];
-        const isTimeFn = ['YTD', 'QTD', 'MTD', 'YOY', 'MOM', 'MOVINGAVG'].includes(t.value.toUpperCase());
+        const isTimeFn = ['YTD', 'QTD', 'MTD', 'YOY', 'MOM', 'MOVINGAVG'].includes(upper);
         if (!(this._peek() && this._peek().value === ')')) {
           if (isTimeFn && this._peek() && this._peek().type === 'word' &&
               (!this.tokens[this.pos + 1] || [',', ')'].includes(this.tokens[this.pos + 1].value))) {
@@ -410,11 +631,14 @@ class MeasureEvaluator {
         this._expect(')');
         return this._callFn(t.value, args);
       }
+      // VAR binding reference
+      if (this.vars && this.vars.has(t.value)) return this.vars.get(t.value);
       // measure reference
       const meas = this.model.getMeasure(t.value);
       if (meas) return this.model.evaluateMeasure(t.value, this.filterContext);
-      // column reference â†’ array of values (used inside aggregations)
-      return this._columnValues(t.value);
+      // column reference -> scalar in row iterator mode, else array of values
+      const colVals = this._columnValues(t.value);
+      return this.rowScalarMode ? colVals[0] : colVals;
     }
     throw new Error('Unexpected token: ' + t.value);
   }

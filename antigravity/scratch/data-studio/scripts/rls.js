@@ -31,15 +31,48 @@ const RLSManager = {
     } catch(e) {}
   },
 
-  createRole(name, rules = []) {
+  createRole(name, rules = [], hiddenColumns = []) {
     const role = {
       id: 'role_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
       name: name.trim() || 'New Role',
-      rules // [{ sourceId, field, operator, value }]
+      rules, // [{ sourceId, field, operator, value }]
+      hiddenColumns: Array.isArray(hiddenColumns) ? hiddenColumns.map(String).filter(Boolean) : []
     };
     this.roles.push(role);
     this.save();
     return role;
+  },
+
+  setHiddenColumns(roleId, columns = []) {
+    const role = this.roles.find(r => r.id === roleId);
+    if (!role) return null;
+    role.hiddenColumns = Array.isArray(columns) ? columns.map(String).filter(Boolean) : [];
+    this.save();
+    return role;
+  },
+
+  getHiddenColumns(sourceId = null) {
+    const role = this.getActiveRole();
+    if (!role || !Array.isArray(role.hiddenColumns)) return [];
+    return role.hiddenColumns.filter(col => {
+      if (!col.includes('.')) return true;
+      const [prefix] = col.split('.');
+      return !sourceId || prefix === sourceId;
+    }).map(col => col.includes('.') ? col.split('.').slice(1).join('.') : col);
+  },
+
+  applyOLS(sourceId, rows) {
+    const hidden = this.getHiddenColumns(sourceId);
+    if (!hidden.length || !Array.isArray(rows)) return rows;
+    const hideSet = new Set(hidden.map(c => c.toLowerCase()));
+    return rows.map(row => {
+      if (!row || typeof row !== 'object') return row;
+      const out = {};
+      Object.keys(row).forEach(k => {
+        if (!hideSet.has(k.toLowerCase())) out[k] = row[k];
+      });
+      return out;
+    });
   },
 
   deleteRole(roleId) {
@@ -52,9 +85,9 @@ const RLSManager = {
     this.activeRoleId = roleId || null;
     this.save();
     if (typeof App !== 'undefined') {
-      App._renderPage();
+      if (typeof App._renderPage === 'function') App._renderPage();
       const roleName = this.roles.find(r => r.id === roleId)?.name || 'None (Full Access)';
-      App.toast(`RLS Role active: ${roleName}`, 'info');
+      if (typeof App.toast === 'function') App.toast(`RLS Role active: ${roleName}`, 'info');
     }
   },
 

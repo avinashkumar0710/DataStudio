@@ -194,6 +194,9 @@ const DataManager = {
     if (typeof RLSManager !== 'undefined' && RLSManager.filterRows) {
       rows = RLSManager.filterRows(sourceId, rows);
     }
+    if (typeof RLSManager !== 'undefined' && RLSManager.applyOLS) {
+      rows = RLSManager.applyOLS(sourceId, rows);
+    }
     if (!filters || !filters.length) return rows;
     return rows.filter(row => filters.every(f => {
       const val  = row[f.column];
@@ -202,6 +205,21 @@ const DataManager = {
       // Multi-value slicer: "a||b||c" → value IN set
       if (f.multi && typeof fVal === 'string' && fVal.includes('||')) {
         return fVal.split('||').map(x => x.toLowerCase()).includes(String(val).toLowerCase());
+      }
+      // Date range slicer: "YYYY-MM-DD|YYYY-MM-DD" (either bound optional)
+      if (op === 'between_dates' && typeof fVal === 'string') {
+        const [fromStr, toStr] = fVal.split('|');
+        const rowMs = Date.parse(String(val ?? ''));
+        if (Number.isNaN(rowMs)) return false;
+        if (fromStr) {
+          const fromMs = Date.parse(fromStr);
+          if (!Number.isNaN(fromMs) && rowMs < fromMs) return false;
+        }
+        if (toStr) {
+          const toMs = Date.parse(toStr);
+          if (!Number.isNaN(toMs) && rowMs > toMs + 86399999) return false;
+        }
+        return true;
       }
       const sVal    = String(val ?? '');
       const sFVal   = String(fVal ?? '');
@@ -261,6 +279,32 @@ const DataManager = {
       min: nums[0], max: nums[n-1],
       stdDev: parseFloat(Math.sqrt(variance).toFixed(4)),
     };
+  },
+
+  /* ── Server SQLite query pushdown helper ── */
+  async queryPushdown(sourceId, opts = {}) {
+    if (!sourceId || typeof fetch !== 'function') return null;
+    const token = (typeof localStorage !== 'undefined' && localStorage.getItem('ds_session_token')) || '';
+    const res = await fetch(`/api/datasets/${encodeURIComponent(sourceId)}/query`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({
+        filters: Array.isArray(opts.filters) ? opts.filters.map(f => ({
+          field: f.field || f.column,
+          op: f.op || f.operator || 'equals',
+          value: f.value
+        })) : [],
+        groupBy: opts.groupBy || '',
+        valueField: opts.valueField || '',
+        aggFn: opts.aggFn || 'sum',
+        limit: opts.limit || 5000
+      })
+    });
+    if (!res.ok) return null;
+    return res.json();
   },
 
   /* ── Serialise/restore (strips circular refs) ── */

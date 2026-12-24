@@ -132,12 +132,12 @@
 /* ── KPI Card ── */
 .kpi-wrap {
   display: flex; flex-direction: column; justify-content: center;
-  height: 100%; padding: 4px 6px;
+  height: 100%; padding: 4px 6px; container-type: inline-size;
 }
 .kpi-value {
-  font-size: clamp(1.6rem, 5cqi, 2.6rem);
+  font-size: clamp(1.2rem, 18cqi, 2.25rem);
   font-weight: 800; color: var(--text-1); line-height: 1.1;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.02em; overflow-wrap: anywhere;
 }
 .kpi-label { font-size: 0.75rem; color: var(--text-3); margin-top: 4px; font-weight: 500; }
 .kpi-sub {

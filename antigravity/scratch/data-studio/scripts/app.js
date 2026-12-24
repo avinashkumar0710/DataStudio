@@ -1249,13 +1249,83 @@ const App = {
       this.hideContextMenu();
     });
 
+    /* Undo / Redo (Ctrl+Z / Ctrl+Y) history stack (kept local to preserve App inventory) */
+    const undoStack = [];
+    const redoStack = [];
+    const MAX_UNDO = 30;
+    let isRestoringHistory = false;
+    let lastSnapshot = JSON.stringify({ pages: this.state.pages, currentPageId: this.state.currentPageId });
+    const updateUndoBtns = () => {
+      const ub = document.getElementById('undo-btn');
+      const rb = document.getElementById('redo-btn');
+      if (ub) ub.disabled = undoStack.length === 0;
+      if (rb) rb.disabled = redoStack.length === 0;
+    };
+    const origSaveState = this.saveState.bind(this);
+    this.saveState = () => {
+      if (!isRestoringHistory) {
+        const nextSnap = JSON.stringify({ pages: this.state.pages, currentPageId: this.state.currentPageId });
+        if (nextSnap !== lastSnapshot) {
+          undoStack.push(lastSnapshot);
+          if (undoStack.length > MAX_UNDO) undoStack.shift();
+          redoStack.length = 0;
+          lastSnapshot = nextSnap;
+          updateUndoBtns();
+        }
+      }
+      return origSaveState();
+    };
+    const applySnapshot = (snap) => {
+      try {
+        const parsed = JSON.parse(snap);
+        isRestoringHistory = true;
+        this.state.pages = parsed.pages;
+        this.state.currentPageId = parsed.currentPageId;
+        lastSnapshot = snap;
+        origSaveState();
+        this._renderTabs();
+        this._renderFilters();
+        this._renderPage();
+        this._renderSidebar();
+        updateUndoBtns();
+      } finally {
+        isRestoringHistory = false;
+      }
+    };
+    const doUndo = () => {
+      if (!undoStack.length) return;
+      redoStack.push(lastSnapshot);
+      applySnapshot(undoStack.pop());
+      this.toast('Undid last change', 'info');
+    };
+    const doRedo = () => {
+      if (!redoStack.length) return;
+      undoStack.push(lastSnapshot);
+      applySnapshot(redoStack.pop());
+      this.toast('Redid change', 'info');
+    };
+    document.getElementById('undo-btn')?.addEventListener('click', doUndo);
+    document.getElementById('redo-btn')?.addEventListener('click', doRedo);
+    updateUndoBtns();
+
     document.addEventListener('click', () => this.hideContextMenu());
     document.addEventListener('keydown', e => {
+      const inInput = Boolean(e.target.closest('input,select,textarea'));
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) doRedo(); else doUndo();
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        doRedo();
+        return;
+      }
       if (e.key === 'Escape') {
         document.querySelectorAll('.modal-overlay.open').forEach(m=>this.closeModal(m.id));
         this.hideContextMenu();
       }
-      if (e.key === 'Delete' && this.selectedWidgetId && !e.target.closest('input,select,textarea')) {
+      if (e.key === 'Delete' && this.selectedWidgetId && !inInput) {
         this.deleteWidget(this.selectedWidgetId);
       }
     });

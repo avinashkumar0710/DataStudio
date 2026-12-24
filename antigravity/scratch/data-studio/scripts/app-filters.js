@@ -254,7 +254,7 @@ Object.assign(App, {
   _activeFilters(page) {
     const filters = (page?.filters || []).map(f => ({ column: f.column, op: f.operator, value: f.value }));
     (page?.crossFilters || []).forEach(cf => {
-      filters.push({ column: cf.field, op: 'equals', value: cf.value, ...(cf.multi ? { multi: true } : {}) });
+      filters.push({ column: cf.field, op: cf.operator || 'equals', value: cf.value, ...(cf.multi ? { multi: true } : {}) });
     });
     return filters;
   },
@@ -271,7 +271,7 @@ Object.assign(App, {
       document.getElementById('canvas-grid')?.parentElement?.insertBefore(bar, document.getElementById('canvas-grid'));
     }
     bar.innerHTML = '<span class="cf-label">Filters:</span>' + cfs.map((cf,i)=>
-      `<span class="cf-chip${cf.drillThrough ? ' drill-through' : ''}" data-cf="${i}">${cf.drillThrough ? '🔎 ' : ''}${this._esc(cf.field)} = ${this._esc(cf.value)} <button class="cf-x">✕</button></span>`
+      `<span class="cf-chip${cf.drillThrough ? ' drill-through' : ''}" data-cf="${i}">${cf.drillThrough ? '🔎 ' : ''}${cf.synced ? '🔗 ' : ''}${this._esc(cf.field)} ${cf.operator === 'between_dates' ? 'in' : '='} ${this._esc(cf.value)} <button class="cf-x">✕</button></span>`
     ).join('') + (cfs.some(cf => cf.drillThrough) ? `<button class="cf-back" id="cf-back-btn">← Back</button>` : ``) + `<button class="cf-clear" id="cf-clear-btn">Clear all</button>`;
     bar.querySelector('#cf-back-btn')?.addEventListener('click', () => this.drillThroughBack());
     bar.querySelector('#cf-clear-btn')?.addEventListener('click', () => this.clearCrossFilters());

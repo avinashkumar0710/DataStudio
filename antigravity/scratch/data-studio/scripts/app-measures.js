@@ -122,7 +122,59 @@ Object.assign(App, {
   },
 
   _renderModelModal() {
-    // Relationships
+    // Relationships + Visual ER Diagram
+    const relDiagram = document.getElementById('rel-diagram-wrap');
+    if (relDiagram) {
+      const tableNames = Object.keys(ModelManager.tables || {});
+      if (!tableNames.length) {
+        relDiagram.innerHTML = '<div class="sidebar-empty">Load data sources to visualize the schema diagram.</div>';
+      } else {
+        const cardW = 160, gapX = 56, padX = 16, padY = 16, headerH = 26, rowH = 18;
+        const maxPerRow = 3;
+        const nodes = {};
+        let maxHeight = 140;
+        tableNames.forEach((name, idx) => {
+          const tbl = ModelManager.tables[name];
+          const cols = (tbl.columns || []).slice(0, 6);
+          const colIdx = idx % maxPerRow;
+          const rowIdx = Math.floor(idx / maxPerRow);
+          const x = padX + colIdx * (cardW + gapX);
+          const y = padY + rowIdx * 165;
+          const h = headerH + Math.max(1, cols.length) * rowH + 8;
+          nodes[name] = { name, cols, x, y, w: cardW, h, totalCols: (tbl.columns || []).length };
+          maxHeight = Math.max(maxHeight, y + h + padY);
+        });
+        const svgW = Math.max(460, padX * 2 + Math.min(maxPerRow, tableNames.length) * cardW + Math.max(0, Math.min(maxPerRow, tableNames.length) - 1) * gapX);
+        const linesSvg = (ModelManager.relationships || []).map(r => {
+          const from = nodes[r.from.table];
+          const to = nodes[r.to.table];
+          if (!from || !to) return '';
+          const x1 = from.x + (to.x >= from.x ? from.w : 0);
+          const y1 = from.y + headerH + 10;
+          const x2 = to.x + (to.x >= from.x ? 0 : to.w);
+          const y2 = to.y + headerH + 10;
+          const mx = (x1 + x2) / 2;
+          const label = `${this._esc(r.from.column)} → ${this._esc(r.to.column)}`;
+          return `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="var(--accent)" stroke-width="2" marker-end="url(#er-arrow)"/>
+            <text x="${mx}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle" fill="var(--text-2)" font-size="9.5" font-family="Inter">${label}</text>`;
+        }).join('');
+        const cardsSvg = Object.values(nodes).map(n => {
+          const colText = n.cols.map((c, i) => `<text x="${n.x + 8}" y="${n.y + headerH + 13 + i * rowH}" fill="var(--text-2)" font-size="10" font-family="Inter">${this._esc(String(c).slice(0, 20))}</text>`).join('');
+          const more = n.totalCols > n.cols.length ? `<text x="${n.x + 8}" y="${n.y + headerH + 13 + n.cols.length * rowH}" fill="var(--text-3)" font-size="9" font-family="Inter">+${n.totalCols - n.cols.length} more</text>` : '';
+          return `<g>
+            <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="6" fill="var(--bg-card)" stroke="var(--border-hover)" stroke-width="1"/>
+            <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${headerH}" rx="6" fill="var(--accent-muted)"/>
+            <text x="${n.x + 8}" y="${n.y + 17}" fill="var(--text-1)" font-size="10.5" font-weight="700" font-family="Inter">${this._esc(n.name.slice(0, 18))}</text>
+            ${colText}${more}
+          </g>`;
+        }).join('');
+        relDiagram.innerHTML = `<svg width="${svgW}" height="${maxHeight}" viewBox="0 0 ${svgW} ${maxHeight}" style="display:block;min-width:100%;">
+          <defs><marker id="er-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="var(--accent)"/></marker></defs>
+          ${linesSvg}${cardsSvg}
+        </svg>`;
+      }
+    }
+
     const relList = document.getElementById('rel-list');
     if (relList) relList.innerHTML = ModelManager.relationships.length
       ? ModelManager.relationships.map(r=>`
@@ -211,6 +263,17 @@ Object.assign(App, {
       this.toast('Relationship added.','success');
     });
 
+    // Auto-detect relationships
+    document.getElementById('rel-autodetect-btn')?.addEventListener('click', () => {
+      const found = ModelManager.autoDetectRelationships();
+      if (!found.length) {
+        this.toast('No new matching relationships detected.', 'info');
+        return;
+      }
+      this.saveState(); this._renderModelModal(); this._renderModel();
+      this.toast(`Detected & added ${found.length} relationship(s) ✨`, 'success');
+    });
+
     // Add measure
     document.getElementById('meas-add-btn')?.addEventListener('click', () => {
       const name = document.getElementById('meas-name').value.trim();
@@ -268,15 +331,20 @@ Object.assign(App, {
       const field = document.getElementById('rls-field')?.value || '';
       const op = document.getElementById('rls-op')?.value || 'equals';
       const val = document.getElementById('rls-value')?.value.trim() || '';
-      if (!name || !field || !val) {
-        this.toast('Role name, column, and value are required.', 'error');
+      const hiddenRaw = document.getElementById('rls-hidden-cols')?.value || '';
+      const hiddenColumns = hiddenRaw.split(',').map(s => s.trim()).filter(Boolean);
+      if (!name || (!field && !hiddenColumns.length) || (!val && !hiddenColumns.length)) {
+        this.toast('Role name and either a row rule or OLS hidden columns are required.', 'error');
         return;
       }
-      RLSManager.createRole(name, [{ sourceId: sourceId || null, field, operator: op, value: val }]);
+      const rules = (field && val) ? [{ sourceId: sourceId || null, field, operator: op, value: val }] : [];
+      RLSManager.createRole(name, rules, hiddenColumns);
       document.getElementById('rls-role-name').value = '';
       document.getElementById('rls-value').value = '';
+      const hcEl = document.getElementById('rls-hidden-cols');
+      if (hcEl) hcEl.value = '';
       this._renderModelModal();
-      this.toast('RLS role created.', 'success');
+      this.toast('RLS / OLS role created.', 'success');
     });
 
     // Server Dataset & RLS policy sync buttons (#mtab-rls)
